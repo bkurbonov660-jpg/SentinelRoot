@@ -3048,6 +3048,16 @@ object AppGuardEngine {
         return ok
     }
 
+    fun hideAppManually(ctx: Context, pkg: String, label: String): Boolean {
+        val safePkg = pkg.replace(Regex("[^A-Za-z0-9_.]"), "")
+        if (safePkg.isEmpty() || safePkg == ctx.packageName) return false
+        val ok = PulseEngine.setAppFrozen(ctx, safePkg, true)
+        if (ok) {
+            addHiddenRecord(ctx, safePkg, label.ifEmpty { safePkg }, "manual_hidden")
+        }
+        return ok
+    }
+
     fun clearIntrusionLog(ctx: Context, pin: String): Boolean {
         if (PulseEngine.verifyPin(ctx, pin) != PinResult.OWNER) return false
         val cur = readGuardFile(ctx)
