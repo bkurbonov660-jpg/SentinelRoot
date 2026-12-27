@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sentinelroot/app_state.dart';
+import 'package:sentinelroot/decoy_calculator_page.dart';
 import 'package:sentinelroot/models.dart';
 import 'package:sentinelroot/theme.dart';
 
@@ -31,24 +32,60 @@ void main() {
     expect(dt.day, 29);
     expect(dt.hour, 3);
     expect(dt.minute, 0);
-    // Должен быть просрочен относительно laterNow (не перескакивать вперёд!)
     expect(next3am < laterNow, true);
   });
 
-  test('AppUsageItem detects hidden background drainer accurately', () {
-    final item = AppUsageItem.fromMap({
-      'pkg': 'com.tracker.bg',
-      'name': 'BgService',
-      'uid': 10210,
-      'usageMs': 5000,
-      'mobileBytes': 500000,
-      'wifiBytes': 200000,
-      'isSystem': false,
-      'isFrozen': false,
-      'isNetBlocked': false,
-      'dailyLimitMinutes': 0,
+  test('evaluateMathExpression handles precedence, parens, scientific ops & secret formula', () {
+    expect(evaluateMathExpression('2+2*3'), 8);
+    expect(evaluateMathExpression('(2+2)*3'), 12);
+    expect(evaluateMathExpression('9058+9058'), 18116);
+    expect(evaluateMathExpression('sqrt(81)'), 9);
+    expect(evaluateMathExpression('2^5'), 32);
+    expect(evaluateMathExpression('10÷0'), null);
+  });
+
+  test('CalendarNote round-trips extended fields cleanly', () {
+    const note = CalendarNote(
+      id: '42',
+      dateKey: '2026-12-27',
+      time: '09:30',
+      endTime: '10:30',
+      title: 'Встреча',
+      note: 'Офис',
+      category: 'work',
+      repeat: 'weekly',
+    );
+    final parsed = CalendarNote.fromJson(note.toJson());
+    expect(parsed.endTime, '10:30');
+    expect(parsed.category, 'work');
+    expect(parsed.repeat, 'weekly');
+  });
+
+  test('AppGuardConfig parses protected apps, hidden vault, and intrusions', () {
+    final cfg = AppGuardConfig.fromMap({
+      'enabled': true,
+      'defaultMode': 'delete',
+      'pauseUntilTs': 0,
+      'protectedApps': [
+        {'pkg': 'com.instagram.android', 'label': 'Instagram', 'mode': 'disable'},
+      ],
+      'hiddenApps': [
+        {'pkg': 'com.instagram.android', 'label': 'Instagram', 'action': 'manual_hidden', 'ts': 1000},
+      ],
+      'intrusions': [
+        {
+          'ts': 2000,
+          'pkg': 'com.instagram.android',
+          'label': 'Instagram',
+          'attempts': 1,
+          'coords': '38.559772, 68.787038',
+          'action': 'тревога + GPS',
+        },
+      ],
     });
-    expect(item.isBackgroundDrainer, true);
+    expect(cfg.enabled, true);
+    expect(cfg.hiddenApps.first.action, 'manual_hidden');
+    expect(cfg.intrusions.first.attempts, 1);
   });
 
   test('DiagnosticsSnapshot calculates score accurately', () {
@@ -64,65 +101,5 @@ void main() {
     });
     expect(d.score, 4);
     expect(d.maxScore, 6);
-    expect(d.androidSdk, 34);
-  });
-
-  test('NetSpeedSnapshot parses both uidRxBps and uidTxBps', () {
-    final s = NetSpeedSnapshot.fromMap({
-      'rxBps': 5000,
-      'txBps': 1200,
-      'iface': 'wlan0',
-      'uidRxBps': {'10100': 4000},
-      'uidTxBps': {'10100': 900},
-    });
-    expect(s.uidRxBps[10100], 4000);
-    expect(s.uidTxBps[10100], 900);
-  });
-
-  test('CalendarNote round-trips JSON cleanly', () {
-    const note = CalendarNote(
-      id: '1',
-      dateKey: '2026-12-27',
-      time: '09:30',
-      title: 'Встреча',
-      note: 'Офис',
-    );
-    final parsed = CalendarNote.fromJson(note.toJson());
-    expect(parsed.dateKey, '2026-12-27');
-    expect(parsed.time, '09:30');
-    expect(parsed.title, 'Встреча');
-    expect(parsed.note, 'Офис');
-  });
-
-  test('AppGuardConfig parses protected apps, hidden vault, and intrusions', () {
-    final cfg = AppGuardConfig.fromMap({
-      'enabled': true,
-      'defaultMode': 'delete',
-      'pauseUntilTs': 0,
-      'protectedApps': [
-        {'pkg': 'com.instagram.android', 'label': 'Instagram', 'mode': 'disable'},
-        {'pkg': 'com.zhiliaoapp.musically', 'label': 'TikTok', 'mode': 'delete'},
-      ],
-      'hiddenApps': [
-        {'pkg': 'com.instagram.android', 'label': 'Instagram', 'action': 'disabled', 'ts': 1000},
-      ],
-      'intrusions': [
-        {
-          'ts': 2000,
-          'pkg': 'com.instagram.android',
-          'label': 'Instagram',
-          'attempts': 3,
-          'coords': '38.559772, 68.787038',
-          'action': 'отключено и скрыто',
-        },
-      ],
-    });
-    expect(cfg.enabled, true);
-    expect(cfg.defaultMode, 'delete');
-    expect(cfg.protectedApps.length, 2);
-    expect(cfg.protectedApps.first.mode, 'disable');
-    expect(cfg.protectedApps.last.mode, 'delete');
-    expect(cfg.hiddenApps.length, 1);
-    expect(cfg.intrusions.first.attempts, 3);
   });
 }

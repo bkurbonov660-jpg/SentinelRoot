@@ -1,7 +1,7 @@
 name: sentinelroot
-description: "SentinelRoot v7.0 — центр телеметрии, защиты USB, скрытого режима и автоудаления (Root)"
+description: "SentinelRoot v8.0 — Modern Calm Fintech Minimalism, App Guard, Hidden Vault, Calendar & Calculator Disguises"
 publish_to: 'none'
-version: 7.1.0+1
+version: 8.0.0+1
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -21,3 +21,4 @@ flutter:
   assets:
     - assets/icon/
     - assets/alarm_siren.wav
+    - assets/sirens/

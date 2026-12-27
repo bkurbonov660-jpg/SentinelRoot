@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'app_state.dart';
-import 'decoy_calendar_page.dart';
 import 'models.dart';
 import 'native_bridge.dart';
 import 'theme.dart';
@@ -15,17 +14,12 @@ class PcAccessPage extends StatefulWidget {
 }
 
 class _PcAccessPageState extends State<PcAccessPage> {
-  int _section = 0; // 0: App Guard, 1: USB и Стелс, 2: Тревога и GPS
-  int _selectedMinutes = 15;
+  int _section = 0; // 0: App Guard, 1: Скрытые, 2: USB, 3: Тревога
+  int _usbMinutes = 15;
   bool _testingSiren = false;
   Timer? _sirenTimer;
-  String? _lastLocationText;
-  bool _checkingGps = false;
-
-  void _snack(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
+  String? _lastCoords;
+  bool _loadingGps = false;
 
   @override
   void dispose() {
@@ -33,39 +27,156 @@ class _PcAccessPageState extends State<PcAccessPage> {
     super.dispose();
   }
 
-  Future<void> _grantAccessFlow() async {
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _pickAppsSheet({required bool forHiding}) async {
+    final installed = await NativeBridge.listAllInstalledApps();
+    if (!mounted) return;
+    String q = '';
+    String mode = appState.guardConfig.defaultMode;
+    String tab = 'user';
+
+    await showPinnedSheet<void>(
+      context,
+      title: forHiding ? 'Скрыть приложение' : 'Защитить паролем',
+      subtitle: forHiding
+          ? 'Выбранное приложение сразу исчезнет с рабочего стола'
+          : 'Выберите Instagram, TikTok или любые другие программы',
+      body: StatefulBuilder(
+        builder: (ctx, setS) {
+          final p = SPaletteScope.of(ctx);
+          final list = installed.where((a) {
+            if (tab == 'user' && a.isSystem) return false;
+            if (tab == 'system' && !a.isSystem) return false;
+            if (q.trim().isEmpty) return true;
+            final qq = q.trim().toLowerCase();
+            return a.appName.toLowerCase().contains(qq) || a.packageName.toLowerCase().contains(qq);
+          }).toList()
+            ..sort((a, b) => a.appName.toLowerCase().compareTo(b.appName.toLowerCase()));
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PillSegmented<String>(
+                current: tab,
+                items: const [('user', 'Личные'), ('system', 'Системные'), ('all', 'Все')],
+                onChanged: (v) => setS(() => tab = v),
+              ),
+              if (!forHiding) ...[
+                const SizedBox(height: 8),
+                PillSegmented<String>(
+                  current: mode,
+                  useGold: true,
+                  items: const [('disable', 'Скрыть (3 ош.)'), ('delete', 'Удалить (3 ош.)')],
+                  onChanged: (v) => setS(() => mode = v),
+                ),
+              ],
+              const SizedBox(height: 8),
+              TextField(
+                onChanged: (v) => setS(() => q = v),
+                style: TextStyle(color: p.ink, fontSize: 13.5),
+                decoration: InputDecoration(
+                  hintText: 'Поиск: Instagram, TikTok…',
+                  hintStyle: TextStyle(color: p.sub, fontSize: 12.5),
+                  prefixIcon: Icon(Icons.search_rounded, color: p.sub, size: 18),
+                  filled: true,
+                  fillColor: p.tint,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 14),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(99), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final a in list.take(80))
+                Builder(builder: (_) {
+                  final guarded = appState.guardConfig.protectedApps.any((x) => x.packageName == a.packageName);
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: AppBadgeIcon(packageName: a.packageName, appName: a.appName, size: 36),
+                    title: Text(a.appName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                    subtitle: Text(a.packageName, maxLines: 1, overflow: TextOverflow.ellipsis, style: SText.caption(p.sub)),
+                    trailing: forHiding
+                        ? FilledButton(
+                            onPressed: () async {
+                              final ok = await appState.hideAppManually(a.packageName, a.appName);
+                              _snack(ok ? '${a.appName} скрыто в сейф' : 'Не удалось скрыть (нужен Root)');
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                            },
+                            style: FilledButton.styleFrom(
+                              elevation: 0,
+                              backgroundColor: p.gold,
+                              foregroundColor: p.onGold,
+                              shape: const StadiumBorder(),
+                            ),
+                            child: const Text('Скрыть', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                          )
+                        : IconButton(
+                            onPressed: () async {
+                              final next = List<GuardedAppItem>.from(appState.guardConfig.protectedApps);
+                              if (guarded) {
+                                next.removeWhere((x) => x.packageName == a.packageName);
+                              } else {
+                                next.add(GuardedAppItem(packageName: a.packageName, appName: a.appName, mode: mode));
+                              }
+                              await appState.saveGuard(
+                                enabled: next.isNotEmpty ? true : appState.guardConfig.enabled,
+                                protectedApps: next,
+                              );
+                              setS(() {});
+                            },
+                            icon: Icon(
+                              guarded ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
+                              color: guarded ? p.primary : p.goldText,
+                            ),
+                          ),
+                  );
+                }),
+            ],
+          );
+        },
+      ),
+      pinnedFooter: (ctx) => PillButton(
+        label: 'Готово',
+        onPressed: () => Navigator.of(ctx).pop(),
+      ),
+    );
+  }
+
+  Future<void> _restoreHiddenFlow(HiddenAppRecord rec) async {
     final pin = await showPinNumpadModal(
       context,
-      title: 'Доступ с ПК на $_selectedMinutes мин.',
-      subtitle: 'Введите PC-Access-PIN или PIN владельца',
-      accent: SColor.emerald,
+      title: 'Вернуть ${rec.appName}',
+      subtitle: 'Введите PIN владельца, чтобы снова показать приложение',
     );
     if (pin == null) return;
-    final ok = await NativeBridge.grantUsbAccess(
-      durationMin: _selectedMinutes,
-      pin: pin,
+    final ok = await appState.restoreHiddenApp(rec.packageName, pin);
+    _snack(ok ? '${rec.appName} снова на рабочем столе' : 'Не удалось вернуть (проверьте PIN или Root)');
+  }
+
+  Future<void> _grantUsbFlow() async {
+    final pin = await showPinNumpadModal(
+      context,
+      title: 'Доступ с ПК на $_usbMinutes мин.',
+      subtitle: 'Введите PC-Access-PIN или PIN владельца',
     );
+    if (pin == null) return;
+    final ok = await NativeBridge.grantUsbAccess(durationMin: _usbMinutes, pin: pin);
     await appState.refreshData(silent: true);
-    if (ok) {
-      _snack('USB и MTP временно открыты на $_selectedMinutes мин.');
-    } else {
-      _snack('Неверный PIN! Попытка зафиксирована.');
-    }
+    _snack(ok ? 'USB открыт на $_usbMinutes мин.' : 'Неверный PIN');
   }
 
   Future<void> _stopPanicFlow() async {
     final pin = await showPinNumpadModal(
       context,
-      title: 'Сброс тревоги Panic',
+      title: 'Сброс тревоги',
       subtitle: 'Введите PIN владельца — всё вернётся в штатный режим',
-      accent: SColor.crimson,
     );
     if (pin == null) return;
     final ok = await NativeBridge.stopPanicLockdown(pin);
     await appState.refreshData(silent: true);
-    _snack(ok
-        ? 'Тревога снята, GPS/звук/приложения возвращены в штатный режим'
-        : 'Неверный PIN владельца');
+    _snack(ok ? 'Тревога снята, телефон работает штатно' : 'Неверный PIN владельца');
   }
 
   Future<void> _toggleSirenTest() async {
@@ -73,259 +184,28 @@ class _PcAccessPageState extends State<PcAccessPage> {
       _sirenTimer?.cancel();
       await NativeBridge.stopTestSiren();
       if (mounted) setState(() => _testingSiren = false);
-      _snack('Тест сирены остановлен');
       return;
     }
-    final ok = await NativeBridge.startTestSiren(durationMs: 5000);
+    final ok = await NativeBridge.startTestSiren(durationMs: 4500, sirenId: appState.selectedSiren);
     if (!ok) {
-      _snack('Не удалось воспроизвести тестовый звук тревоги');
+      _snack('Не удалось включить тестовый сигнал');
       return;
     }
     setState(() => _testingSiren = true);
     _sirenTimer?.cancel();
-    _sirenTimer = Timer(const Duration(seconds: 5), () {
+    _sirenTimer = Timer(const Duration(milliseconds: 4500), () {
       if (mounted) setState(() => _testingSiren = false);
     });
-    _snack('Проверка сирены: 5 сек (громкость вернётся обратно)');
   }
 
-  Future<void> _checkGpsNow() async {
-    setState(() => _checkingGps = true);
-    final loc = await NativeBridge.getCurrentLocationText();
+  Future<void> _checkGps() async {
+    setState(() => _loadingGps = true);
+    final res = await NativeBridge.getCurrentLocationText();
     if (!mounted) return;
     setState(() {
-      _checkingGps = false;
-      _lastLocationText = loc;
+      _loadingGps = false;
+      _lastCoords = res;
     });
-  }
-
-  Future<void> _pauseGuardFlow(int minutes) async {
-    final pin = await showPinNumpadModal(
-      context,
-      title: 'Пауза App Guard на $minutes мин.',
-      subtitle: 'Введите PIN владельца для временного отключения проверок',
-      accent: SColor.amber,
-    );
-    if (pin == null) return;
-    final ok = await appState.pauseGuard(minutes, pin);
-    _snack(ok ? 'Защита приложений на паузе ($minutes мин.)' : 'Неверный PIN владельца');
-  }
-
-  Future<void> _restoreHiddenFlow(HiddenAppRecord rec) async {
-    final pin = await showPinNumpadModal(
-      context,
-      title: 'Вернуть ${rec.appName}',
-      subtitle: 'Введите PIN владельца, чтобы включить приложение обратно',
-      accent: SColor.emerald,
-    );
-    if (pin == null) return;
-    final ok = await appState.restoreHiddenApp(rec.packageName, pin);
-    _snack(ok ? '${rec.appName} снова доступно в меню' : 'Не удалось вернуть (проверьте PIN/Root)');
-  }
-
-  Future<void> _clearIntrusionsFlow() async {
-    final pin = await showPinNumpadModal(
-      context,
-      title: 'Очистить журнал вторжений',
-      subtitle: 'Требуется PIN владельца',
-      accent: SColor.amber,
-    );
-    if (pin == null) return;
-    final ok = await appState.clearIntrusionLog(pin);
-    _snack(ok ? 'Журнал вторжений очищен' : 'Неверный PIN владельца');
-  }
-
-  Future<void> _showPickGuardedAppsSheet() async {
-    final installed = await NativeBridge.listAllInstalledApps();
-    if (!mounted) return;
-    String q = '';
-    String pickMode = appState.guardConfig.defaultMode;
-    String filterTab = 'user';
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) {
-          final list = installed.where((a) {
-            if (filterTab == 'user' && a.isSystem) return false;
-            if (filterTab == 'system' && !a.isSystem) return false;
-            if (q.trim().isEmpty) return true;
-            final qq = q.trim().toLowerCase();
-            return a.appName.toLowerCase().contains(qq) ||
-                a.packageName.toLowerCase().contains(qq);
-          }).toList()
-            ..sort((a, b) => a.appName.toLowerCase().compareTo(b.appName.toLowerCase()));
-
-          return Container(
-            decoration: const BoxDecoration(
-              color: SColor.panel,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-              border: Border(top: BorderSide(color: SColor.borderBright)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  14,
-                  16,
-                  MediaQuery.of(ctx).viewInsets.bottom + 14,
-                ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 40,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: SColor.borderBright,
-                            borderRadius: BorderRadius.circular(99),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      SectionHeader(
-                        icon: Icons.app_blocking_rounded,
-                        title: 'Защита приложений (${list.length})',
-                        subtitle: 'Выберите Instagram, TikTok и любые другие приложения',
-                        color: SColor.violet,
-                        trailing: IconButton(
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          icon: const Icon(Icons.close_rounded, color: SColor.sub),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      AstralSegmentedBar<String>(
-                        current: filterTab,
-                        items: const [
-                          ('user', 'Личные'),
-                          ('system', 'Системные'),
-                          ('all', 'Все'),
-                        ],
-                        onChanged: (v) => setS(() => filterTab = v),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          const Text('После 3 ошибок:', style: TextStyle(color: SColor.sub, fontSize: 12)),
-                          ChoiceChip(
-                            label: const Text('Отключить и скрыть'),
-                            selected: pickMode == 'disable',
-                            selectedColor: SColor.violet,
-                            backgroundColor: SColor.card,
-                            labelStyle: TextStyle(
-                              color: pickMode == 'disable' ? SColor.bg : SColor.ink,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11.5,
-                            ),
-                            onSelected: (_) => setS(() => pickMode = 'disable'),
-                          ),
-                          ChoiceChip(
-                            label: const Text('Удалить'),
-                            selected: pickMode == 'delete',
-                            selectedColor: SColor.crimson,
-                            backgroundColor: SColor.card,
-                            labelStyle: TextStyle(
-                              color: pickMode == 'delete' ? SColor.bg : SColor.ink,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11.5,
-                            ),
-                            onSelected: (_) => setS(() => pickMode = 'delete'),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        onChanged: (v) => setS(() => q = v),
-                        style: const TextStyle(color: SColor.ink),
-                        decoration: InputDecoration(
-                          hintText: 'Поиск: Instagram, TikTok…',
-                          hintStyle: const TextStyle(color: SColor.dim, fontSize: 12.5),
-                          prefixIcon: const Icon(Icons.search_rounded, color: SColor.sub),
-                          filled: true,
-                          fillColor: SColor.card,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide.none,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Flexible(
-                        child: ListView.builder(
-                          shrinkWrap: true,
-                          itemCount: list.length,
-                          itemBuilder: (_, i) {
-                            final a = list[i];
-                            final currentList = appState.guardConfig.protectedApps;
-                            final exists = currentList.any((x) => x.packageName == a.packageName);
-                            return ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: AppIconBadge(
-                                packageName: a.packageName,
-                                appName: a.appName,
-                                size: 36,
-                              ),
-                              title: Text(
-                                a.appName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
-                              ),
-                              subtitle: Text(
-                                a.packageName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: SColor.dim, fontSize: 11),
-                              ),
-                              trailing: IconButton(
-                                onPressed: () async {
-                                  final updated = List<GuardedAppItem>.from(currentList);
-                                  if (exists) {
-                                    updated.removeWhere((x) => x.packageName == a.packageName);
-                                  } else {
-                                    updated.add(GuardedAppItem(
-                                      packageName: a.packageName,
-                                      appName: a.appName,
-                                      mode: pickMode,
-                                    ));
-                                  }
-                                  await appState.saveGuard(
-                                    enabled: updated.isNotEmpty ? true : appState.guardConfig.enabled,
-                                    protectedApps: updated,
-                                  );
-                                  setS(() {});
-                                },
-                                icon: Icon(
-                                  exists
-                                      ? Icons.check_circle_rounded
-                                      : Icons.add_circle_outline_rounded,
-                                  color: exists ? SColor.emerald : SColor.violet,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
   }
 
   @override
@@ -333,195 +213,134 @@ class _PcAccessPageState extends State<PcAccessPage> {
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) {
+        final p = SPaletteScope.of(context);
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 108),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
           children: [
-            AstralSegmentedBar<int>(
+            PillSegmented<int>(
               current: _section,
-              activeColor: SColor.cyan,
               items: const [
                 (0, 'App Guard'),
-                (1, 'USB и Стелс'),
-                (2, 'Тревога и GPS'),
+                (1, 'Скрытые'),
+                (2, 'USB'),
+                (3, 'Тревога'),
               ],
               onChanged: (v) => setState(() => _section = v),
             ),
             const SizedBox(height: 12),
-            if (_section == 0) _buildAppGuardTab(),
-            if (_section == 1) _buildUsbAndStealthTab(),
-            if (_section == 2) _buildAlarmAndGpsTab(),
+            if (_section == 0) _buildGuardTab(p),
+            if (_section == 1) _buildHiddenTab(p),
+            if (_section == 2) _buildUsbTab(p),
+            if (_section == 3) _buildAlarmTab(p),
           ],
         );
       },
     );
   }
 
-  Widget _buildAppGuardTab() {
+  Widget _buildGuardTab(SPalette p) {
     final g = appState.guardConfig;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final paused = g.isPausedAt(now);
+    final paused = g.isPausedAt(DateTime.now().millisecondsSinceEpoch);
 
     return Column(
       children: [
-        GlassCard(
-          accentBorder: g.enabled ? SColor.violet.withValues(alpha: 0.65) : null,
-          glow: g.enabled && !paused,
+        TonalCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SectionHeader(
-                icon: Icons.app_blocking_rounded,
-                title: 'Защита приложений (App Guard)',
-                subtitle: 'Пароль на вход в Instagram, TikTok и любые выбранные программы',
-                color: SColor.violet,
+              CalmHeader(
+                title: 'Пароль на приложения',
+                subtitle: '1-я ошибка: тревога + GPS в Telegram · 3-я: скрытие или удаление',
+                helpExample:
+                    'Пример: вы добавили Instagram и TikTok. Кто-то открывает Instagram и вводит неверный пароль.\n'
+                    '• С 1-го раза сразу звучит тревога, включается GPS и координаты уходят вам в Telegram.\n'
+                    '• После 3 ошибок приложение либо удаляется, либо полностью скрывается из меню.',
                 trailing: Switch(
                   value: g.enabled,
-                  activeThumbColor: SColor.violet,
+                  activeThumbColor: p.primary,
                   onChanged: (v) async {
                     if (v && g.protectedApps.isEmpty) {
-                      _snack('Добавьте хотя бы одно приложение для защиты');
-                      await _showPickGuardedAppsSheet();
+                      await _pickAppsSheet(forHiding: false);
                       return;
                     }
                     await appState.saveGuard(enabled: v);
-                    _snack(v ? 'App Guard включён' : 'App Guard выключен');
                   },
                 ),
               ),
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(11),
-                decoration: BoxDecoration(
-                  color: SColor.bg.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: SColor.border),
-                ),
-                child: const Text(
-                  '• 1-я ошибка: сразу тревога, включается GPS (нельзя выключить) и локация летит в Telegram.\n'
-                  '• 3-я ошибка: приложение удаляется либо полностью отключается и исчезает из меню.',
-                  style: TextStyle(color: SColor.sub, fontSize: 11.4, height: 1.4),
-                ),
-              ),
               const SizedBox(height: 12),
-              const Text(
-                'Режим по умолчанию после 3 неверных попыток:',
-                style: TextStyle(color: SColor.sub, fontSize: 11.5, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              AstralSegmentedBar<String>(
+              PillSegmented<String>(
                 current: g.defaultMode,
-                activeColor: g.defaultMode == 'delete' ? SColor.crimson : SColor.violet,
+                useGold: true,
                 items: const [
                   ('disable', 'Отключить и скрыть'),
-                  ('delete', 'Удалить приложение'),
+                  ('delete', 'Удалить'),
                 ],
                 onChanged: (m) => appState.saveGuard(defaultMode: m),
               ),
-              const SizedBox(height: 10),
-              if (paused)
-                Container(
-                  width: double.infinity,
+              if (paused) ...[
+                const SizedBox(height: 10),
+                TonalCard(
+                  color: p.tint,
+                  radius: 14,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: SColor.amber.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: SColor.amber.withValues(alpha: 0.45)),
-                  ),
                   child: Row(
                     children: [
-                      const Icon(Icons.pause_circle_rounded, color: SColor.amber, size: 18),
-                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           'На паузе до ${formatTimeShort(g.pauseUntilTs)}',
-                          style: const TextStyle(color: SColor.amber, fontWeight: FontWeight.w700, fontSize: 12),
+                          style: TextStyle(color: p.goldText, fontWeight: FontWeight.w700, fontSize: 12.5),
                         ),
                       ),
                       TextButton(
                         onPressed: appState.resumeGuard,
-                        child: const Text('Включить', style: TextStyle(color: SColor.emerald)),
+                        child: Text('Включить', style: TextStyle(color: p.primary, fontWeight: FontWeight.w800)),
                       ),
                     ],
                   ),
-                )
-              else
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () => _pauseGuardFlow(15),
-                      icon: const Icon(Icons.pause_rounded, size: 15, color: SColor.amber),
-                      label: const Text('Пауза 15м', style: TextStyle(color: SColor.ink, fontSize: 11.5)),
-                      style: OutlinedButton.styleFrom(side: const BorderSide(color: SColor.borderBright)),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => _pauseGuardFlow(60),
-                      icon: const Icon(Icons.pause_rounded, size: 15, color: SColor.amber),
-                      label: const Text('Пауза 1ч', style: TextStyle(color: SColor.ink, fontSize: 11.5)),
-                      style: OutlinedButton.styleFrom(side: const BorderSide(color: SColor.borderBright)),
-                    ),
-                  ],
                 ),
+              ],
             ],
           ),
         ),
         const SizedBox(height: 12),
-
-        // Список защищённых приложений
-        GlassCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SectionHeader(
-                icon: Icons.lock_rounded,
-                title: 'Защищённые приложения (${g.protectedApps.length})',
-                subtitle: 'Можно задать свой режим (скрыть или удалить) для каждого',
-                color: SColor.cyan,
-              ),
-              const SizedBox(height: 10),
-              if (g.protectedApps.isEmpty)
-                const Text(
-                  'Пока ничего не добавлено. Нажмите кнопку ниже и выберите Instagram, TikTok или мессенджеры.',
-                  style: SText.body,
-                )
-              else
+        if (g.protectedApps.isEmpty)
+          EmptyStepsCard(
+            title: 'Защитите важные приложения',
+            steps: const [
+              'Нажмите кнопку ниже и выберите Instagram, TikTok или банк.',
+              'Выберите режим после 3 ошибок: скрыть или удалить.',
+              'При попытке взлома GPS включится сам и пришлёт локацию.',
+            ],
+            buttonLabel: 'Добавить приложения',
+            onAction: () => _pickAppsSheet(forHiding: false),
+          )
+        else
+          TonalCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Под защитой (${g.protectedApps.length})', style: SText.title(p.ink)),
+                const SizedBox(height: 8),
                 for (final item in g.protectedApps)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: SColor.bg.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(color: SColor.border),
-                    ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
                     child: Row(
                       children: [
-                        AppIconBadge(packageName: item.packageName, appName: item.appName, size: 34),
+                        AppBadgeIcon(packageName: item.packageName, appName: item.appName, size: 36),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              Text(item.appName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink, fontWeight: FontWeight.w700, fontSize: 13.5)),
                               Text(
-                                item.appName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: SColor.ink, fontWeight: FontWeight.w700, fontSize: 13),
-                              ),
-                              Text(
-                                item.mode == 'delete' ? 'При 3 ошибках: удаление' : 'При 3 ошибках: отключение',
-                                style: TextStyle(
-                                  color: item.mode == 'delete' ? SColor.crimson : SColor.violet,
-                                  fontSize: 10.8,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                item.mode == 'delete' ? '3 ошибки → удалить' : '3 ошибки → скрыть',
+                                style: TextStyle(color: item.mode == 'delete' ? p.danger : p.goldText, fontSize: 11.5, fontWeight: FontWeight.w600),
                               ),
                             ],
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Сменить режим (удалить / скрыть)',
                           onPressed: () {
                             final next = g.protectedApps.map((x) {
                               if (x.packageName != item.packageName) return x;
@@ -534,468 +353,240 @@ class _PcAccessPageState extends State<PcAccessPage> {
                             appState.saveGuard(protectedApps: next);
                           },
                           icon: Icon(
-                            item.mode == 'delete'
-                                ? Icons.delete_forever_rounded
-                                : Icons.visibility_off_rounded,
-                            color: item.mode == 'delete' ? SColor.crimson : SColor.violet,
-                            size: 19,
+                            item.mode == 'delete' ? Icons.delete_outline_rounded : Icons.visibility_off_rounded,
+                            color: item.mode == 'delete' ? p.danger : p.goldText,
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Убрать из защиты',
                           onPressed: () {
                             final next = List<GuardedAppItem>.from(g.protectedApps)
                               ..removeWhere((x) => x.packageName == item.packageName);
                             appState.saveGuard(protectedApps: next);
                           },
-                          icon: const Icon(Icons.close_rounded, color: SColor.sub, size: 18),
+                          icon: Icon(Icons.close_rounded, color: p.sub, size: 18),
                         ),
                       ],
                     ),
                   ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _showPickGuardedAppsSheet,
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('Добавить приложения под пароль', style: TextStyle(fontWeight: FontWeight.w800)),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: SColor.violet,
-                    foregroundColor: SColor.bg,
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-                  ),
+                const SizedBox(height: 6),
+                PillButton(
+                  label: 'Добавить ещё',
+                  bg: p.tint,
+                  fg: p.ink,
+                  onPressed: () => _pickAppsSheet(forHiding: false),
                 ),
-              ),
-            ],
-          ),
-        ),
-
-        // Сейф скрытых приложений (быстрое восстановление)
-        if (g.hiddenApps.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          GlassCard(
-            accentBorder: SColor.amber.withValues(alpha: 0.45),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SectionHeader(
-                  icon: Icons.inventory_2_rounded,
-                  title: 'Сейф скрытых/удалённых (${g.hiddenApps.length})',
-                  subtitle: 'Отключённые приложения можно вернуть по PIN владельца',
-                  color: SColor.amber,
-                ),
-                const SizedBox(height: 8),
-                for (final h in g.hiddenApps)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      h.action == 'deleted' ? Icons.delete_outline_rounded : Icons.visibility_off_rounded,
-                      color: h.action == 'deleted' ? SColor.crimson : SColor.amber,
-                      size: 20,
-                    ),
-                    title: Text(h.appName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                    subtitle: Text(
-                      '${h.action == 'deleted' ? 'Удалено' : 'Скрыто'} · ${formatTimeShort(h.ts)}',
-                      style: const TextStyle(color: SColor.sub, fontSize: 11),
-                    ),
-                    trailing: h.action == 'deleted'
-                        ? const AstralBadge('УДАЛЕНО', SColor.crimson)
-                        : TextButton(
-                            onPressed: () => _restoreHiddenFlow(h),
-                            child: const Text('Вернуть', style: TextStyle(color: SColor.emerald, fontWeight: FontWeight.w800)),
-                          ),
-                  ),
               ],
             ),
           ),
-        ],
-
-        // Журнал вторжений
-        if (g.intrusions.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          GlassCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SectionHeader(
-                  icon: Icons.gpp_bad_rounded,
-                  title: 'Журнал вторжений (${g.intrusions.length})',
-                  subtitle: 'Кто и когда пытался взломать приложения',
-                  color: SColor.crimson,
-                  trailing: IconButton(
-                    tooltip: 'Очистить журнал (PIN)',
-                    onPressed: _clearIntrusionsFlow,
-                    icon: const Icon(Icons.delete_sweep_outlined, color: SColor.sub, size: 20),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                for (final ev in g.intrusions.take(20))
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 7),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: SColor.bg.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: SColor.crimson.withValues(alpha: 0.3)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${ev.appName} · попытка ${ev.attempts}/3',
-                                style: const TextStyle(color: SColor.ink, fontWeight: FontWeight.w700, fontSize: 12.5),
-                              ),
-                            ),
-                            Text(formatTimeShort(ev.ts), style: const TextStyle(color: SColor.dim, fontSize: 10.5)),
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Text(ev.action, style: const TextStyle(color: SColor.crimson, fontSize: 11.2, fontWeight: FontWeight.w600)),
-                        if (ev.coords.isNotEmpty)
-                          Text(
-                            ev.coords.replaceAll('\n', ' · '),
-                            style: const TextStyle(color: SColor.sub, fontSize: 10.5),
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
       ],
     );
   }
 
-  Widget _buildUsbAndStealthTab() {
-    const durations = [5, 15, 30, 60];
-    final st = appState.usbStatus;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final permitted = st.permitted && st.expiresAtTs > now;
-
+  Widget _buildHiddenTab(SPalette p) {
+    final hidden = appState.guardConfig.hiddenApps;
     return Column(
       children: [
-        GlassCard(
-          accentBorder: permitted
-              ? SColor.emerald.withValues(alpha: 0.7)
-              : SColor.cyan.withValues(alpha: 0.45),
-          glow: permitted,
+        TonalCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SectionHeader(
-                icon: permitted ? Icons.usb_rounded : Icons.usb_off_rounded,
-                title: permitted ? 'USB временно открыт' : 'USB-порт заблокирован',
-                subtitle: 'Обычная зарядка от розетки работает спокойно и не вызывает тревогу.',
-                color: permitted ? SColor.emerald : SColor.cyan,
-                trailing: AstralBadge(
-                  permitted ? 'ОТКРЫТ' : 'ЩИТ',
-                  permitted ? SColor.emerald : SColor.cyan,
-                ),
-              ),
-              if (permitted) ...[
-                const SizedBox(height: 14),
-                ValueListenableBuilder<int>(
-                  valueListenable: appState.clockTickNotifier,
-                  builder: (_, tick, __) {
-                    final left = (st.expiresAtTs - tick).clamp(0, 180 * 60 * 1000);
-                    return Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: SColor.emerald.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: SColor.emerald.withValues(alpha: 0.4)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.timer_outlined, color: SColor.emerald, size: 22),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Закроется через ${formatDuration(left, clockMode: true)}',
-                              style: const TextStyle(
-                                color: SColor.emerald,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () async {
-                      await NativeBridge.revokeUsbAccess();
-                      await appState.refreshData(silent: true);
-                      _snack('USB и ADB немедленно заблокированы');
-                    },
-                    icon: const Icon(Icons.lock_rounded, color: SColor.crimson, size: 18),
-                    label: const Text(
-                      'Закрыть доступ с ПК прямо сейчас',
-                      style: TextStyle(color: SColor.crimson, fontWeight: FontWeight.w800),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: SColor.crimson),
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                    ),
-                  ),
-                ),
-              ] else ...[
-                const SizedBox(height: 12),
-                AstralSegmentedBar<int>(
-                  current: _selectedMinutes,
-                  activeColor: SColor.emerald,
-                  items: [for (final m in durations) (m, '$m мин')],
-                  onChanged: (v) => setState(() => _selectedMinutes = v),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _grantAccessFlow,
-                    icon: const Icon(Icons.laptop_mac_rounded, size: 18),
-                    label: Text(
-                      'Открыть доступ на $_selectedMinutes мин. (PIN)',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: SColor.emerald,
-                      foregroundColor: SColor.bg,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        GlassCard(
-          accentBorder: appState.stealthCalendarMode
-              ? SColor.violet.withValues(alpha: 0.65)
-              : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SectionHeader(
-                icon: Icons.calendar_month_rounded,
-                title: 'Маскировка под «Календарь»',
-                subtitle: 'В меню останется ровно 1 светлая иконка Календаря с заметками',
-                color: SColor.violet,
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: appState.stealthCalendarMode,
-                activeThumbColor: SColor.violet,
-                title: const Text(
-                  'Включить скрытую иконку',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                ),
-                subtitle: const Text(
-                  'Вход: выберите февраль и 3 раза нажмите на 5 число за 3 секунды, затем введите PIN.',
-                  style: TextStyle(color: SColor.sub, fontSize: 11.4, height: 1.35),
-                ),
-                onChanged: (v) async {
-                  await appState.setStealthCalendar(v);
-                  _snack(v ? 'Маскировка «Календарь» включена' : 'Возвращена иконка SentinelRoot');
-                },
-              ),
-              const SizedBox(height: 6),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).pushReplacement(
-                      MaterialPageRoute(builder: (_) => const DecoyCalendarPage()),
-                    );
-                  },
-                  icon: const Icon(Icons.visibility_rounded, size: 17, color: SColor.violet),
-                  label: const Text(
-                    'Открыть прикрытие «Календарь»',
-                    style: TextStyle(color: SColor.ink, fontWeight: FontWeight.w700),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: SColor.borderBright),
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildAlarmAndGpsTab() {
-    final st = appState.usbStatus;
-    return Column(
-      children: [
-        // Проверка звука тревоги (5 сек)
-        GlassCard(
-          accentBorder: _testingSiren ? SColor.amber : SColor.cyan.withValues(alpha: 0.45),
-          glow: _testingSiren,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SectionHeader(
-                icon: Icons.volume_up_rounded,
-                title: 'Проверка звука тревоги',
-                subtitle: 'Безопасный тест сирены на 5 секунд (приложения не блокируются)',
-                color: SColor.amber,
+              const CalmHeader(
+                title: 'Скрытые приложения',
+                subtitle: 'Прячет любое приложение — его больше нет в меню телефона',
+                helpExample:
+                    'Приложение не удаляется, а отключается через Root: исчезают иконка и уведомления. Вернуть обратно можно здесь в 1 нажатие по PIN владельца.',
               ),
               const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _toggleSirenTest,
-                  icon: Icon(_testingSiren ? Icons.stop_rounded : Icons.play_arrow_rounded, size: 20),
-                  label: Text(
-                    _testingSiren ? 'Остановить тест сирены' : 'Проверить сирену (5 сек)',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _testingSiren ? SColor.crimson : SColor.amber,
-                    foregroundColor: SColor.bg,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                ),
+              PillButton(
+                label: 'Скрыть приложение сейчас',
+                icon: Icons.visibility_off_rounded,
+                bg: p.gold,
+                fg: p.onGold,
+                onPressed: () => _pickAppsSheet(forHiding: true),
               ),
             ],
           ),
         ),
         const SizedBox(height: 12),
-
-        // GPS-маяк владельца
-        GlassCard(
-          accentBorder: SColor.emerald.withValues(alpha: 0.45),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SectionHeader(
-                icon: Icons.gps_fixed_rounded,
-                title: 'Геолокация и Маяк владельца',
-                subtitle: 'Во время тревоги GPS включается принудительно и каждые 30 сек шлёт координаты в Telegram',
-                color: SColor.emerald,
-              ),
-              if (_lastLocationText != null) ...[
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(11),
-                  decoration: BoxDecoration(
-                    color: SColor.bg.withValues(alpha: 0.5),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: SColor.emerald.withValues(alpha: 0.35)),
+        if (hidden.isEmpty)
+          EmptyStepsCard(
+            title: 'Сейф пока пуст',
+            steps: const [
+              'Нажмите «Скрыть приложение сейчас».',
+              'Выберите любую программу из списка.',
+              'Чтобы вернуть её, введите PIN владельца здесь.',
+            ],
+            buttonLabel: 'Выбрать приложение',
+            onAction: () => _pickAppsSheet(forHiding: true),
+          )
+        else
+          TonalCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('В сейфе (${hidden.length})', style: SText.title(p.ink)),
+                const SizedBox(height: 8),
+                for (final h in hidden)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(color: p.tint, borderRadius: BorderRadius.circular(12)),
+                          child: Icon(
+                            h.action == 'deleted' ? Icons.delete_outline_rounded : Icons.visibility_off_rounded,
+                            color: h.action == 'deleted' ? p.danger : p.goldText,
+                            size: 19,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(h.appName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                              Text(
+                                '${h.action == 'deleted' ? 'Удалено' : 'Скрыто'} · ${formatTimeShort(h.ts)}',
+                                style: SText.caption(p.sub),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (h.action != 'deleted')
+                          FilledButton(
+                            onPressed: () => _restoreHiddenFlow(h),
+                            style: FilledButton.styleFrom(
+                              elevation: 0,
+                              backgroundColor: p.primary,
+                              foregroundColor: p.onPrimary,
+                              shape: const StadiumBorder(),
+                            ),
+                            child: const Text('Вернуть', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                          ),
+                      ],
+                    ),
                   ),
-                  child: Text(
-                    _lastLocationText!,
-                    style: const TextStyle(color: SColor.emerald, fontSize: 11.8, height: 1.35),
-                  ),
-                ),
               ],
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: _checkingGps ? null : _checkGpsNow,
-                  icon: Icon(
-                    _checkingGps ? Icons.hourglass_top_rounded : Icons.my_location_rounded,
-                    size: 17,
-                    color: SColor.emerald,
-                  ),
-                  label: Text(
-                    _checkingGps ? 'Определяем координаты…' : 'Проверить GPS-маяк сейчас',
-                    style: const TextStyle(color: SColor.ink, fontWeight: FontWeight.w700),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: SColor.emerald),
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
-        const SizedBox(height: 12),
+      ],
+    );
+  }
 
-        // Анти-саботаж и ручная тревога Panic
-        GlassCard(
-          accentBorder: st.panicActive ? SColor.crimson : null,
-          glow: st.panicActive,
+  Widget _buildUsbTab(SPalette p) {
+    final st = appState.usbStatus;
+    final open = st.permitted && st.expiresAtTs > DateTime.now().millisecondsSinceEpoch;
+    return TonalCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CalmHeader(
+            title: open ? 'USB временно открыт' : 'USB-порт закрыт',
+            subtitle: 'Обычная зарядка от розетки работает спокойно и без тревоги',
+            helpExample: 'Если кто-то подключит кабель к компьютеру без разрешения, телефон заблокирует передачу файлов и пришлёт уведомление в Telegram.',
+          ),
+          const SizedBox(height: 12),
+          if (open) ...[
+            ValueListenableBuilder<int>(
+              valueListenable: appState.clockTickNotifier,
+              builder: (_, tick, __) {
+                final left = (st.expiresAtTs - tick).clamp(0, 180 * 60 * 1000);
+                return Text(
+                  formatDuration(left, clockMode: true),
+                  style: SText.hero(p.primary),
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            PillButton(
+              label: 'Закрыть доступ с ПК сейчас',
+              bg: p.danger,
+              fg: p.bg,
+              onPressed: () async {
+                await NativeBridge.revokeUsbAccess();
+                await appState.refreshData(silent: true);
+                _snack('USB заблокирован');
+              },
+            ),
+          ] else ...[
+            PillSegmented<int>(
+              current: _usbMinutes,
+              items: const [(5, '5м'), (15, '15м'), (30, '30м'), (60, '60м')],
+              onChanged: (v) => setState(() => _usbMinutes = v),
+            ),
+            const SizedBox(height: 12),
+            PillButton(
+              label: 'Открыть доступ на $_usbMinutes мин. (PIN)',
+              icon: Icons.laptop_mac_rounded,
+              onPressed: _grantUsbFlow,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAlarmTab(SPalette p) {
+    final st = appState.usbStatus;
+    final intrusions = appState.guardConfig.intrusions;
+
+    return Column(
+      children: [
+        TonalCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SectionHeader(
-                icon: Icons.crisis_alert_rounded,
-                title: 'Тревога Panic Lockdown',
-                subtitle: 'Включает GPS (нельзя выключить), сирену и блокирует все приложения до ввода PIN',
-                color: st.panicActive ? SColor.crimson : SColor.amber,
-                trailing: AstralBadge(
-                  st.panicActive ? 'АКТИВНА' : '${st.panicAttempts} / 3',
-                  st.panicActive ? SColor.crimson : SColor.emerald,
-                ),
+              const CalmHeader(
+                title: 'Тревога и GPS-маяк',
+                subtitle: 'Сирена, блокировка всех приложений и координаты каждые 30 сек',
               ),
               const SizedBox(height: 12),
               Row(
                 children: [
-                  for (var i = 0; i < 3; i++)
-                    Expanded(
-                      child: Container(
-                        height: 8,
-                        margin: EdgeInsets.only(right: i < 2 ? 8 : 0),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(99),
-                          color: i < st.panicAttempts ? SColor.crimson : SColor.cardHigh,
-                          boxShadow: i < st.panicAttempts
-                              ? [BoxShadow(color: SColor.crimson.withValues(alpha: 0.5), blurRadius: 8)]
-                              : null,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (st.panicActive || st.panicAttempts > 0)
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _stopPanicFlow,
-                    icon: const Icon(Icons.verified_user_rounded, size: 18),
-                    label: const Text(
-                      'Снять тревогу и вернуть всё в штатный режим (PIN)',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: st.panicActive ? SColor.crimson : SColor.emerald,
-                      foregroundColor: SColor.bg,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  Expanded(
+                    child: PillButton(
+                      label: _testingSiren ? 'Стоп тест' : 'Тест сирены',
+                      icon: _testingSiren ? Icons.stop_rounded : Icons.volume_up_rounded,
+                      bg: _testingSiren ? p.danger : p.gold,
+                      fg: _testingSiren ? p.bg : p.onGold,
+                      onPressed: _toggleSirenTest,
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: PillButton(
+                      label: _loadingGps ? 'Поиск…' : 'Тест GPS',
+                      icon: Icons.my_location_rounded,
+                      bg: p.tint,
+                      fg: p.ink,
+                      onPressed: _loadingGps ? null : _checkGps,
+                    ),
+                  ),
+                ],
+              ),
+              if (_lastCoords != null) ...[
+                const SizedBox(height: 10),
+                TonalCard(
+                  color: p.tint,
+                  radius: 14,
+                  padding: const EdgeInsets.all(11),
+                  child: Text(_lastCoords!, style: SText.caption(p.primary)),
+                ),
+              ],
+              const SizedBox(height: 12),
+              if (st.panicActive || st.panicAttempts > 0)
+                PillButton(
+                  label: 'Снять тревогу (PIN владельца)',
+                  bg: p.primary,
+                  fg: p.onPrimary,
+                  onPressed: _stopPanicFlow,
                 )
               else
-                HoldToConfirmButton(
-                  label: 'Включить тревогу Panic вручную (удерживайте)',
-                  hint: 'Не отпускайте… запуск тревоги',
+                HoldPillButton(
+                  label: 'Включить тревогу (удерживайте)',
                   icon: Icons.warning_amber_rounded,
-                  color: SColor.crimson,
                   onConfirmed: () async {
                     await NativeBridge.triggerManualPanic(reason: 'ручной запуск владельцем');
                     await appState.refreshData(silent: true);
@@ -1004,6 +595,42 @@ class _PcAccessPageState extends State<PcAccessPage> {
             ],
           ),
         ),
+        if (intrusions.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          TonalCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CalmHeader(
+                  title: 'Журнал вторжений (${intrusions.length})',
+                  subtitle: 'Неверные попытки входа и координаты',
+                ),
+                const SizedBox(height: 10),
+                for (final ev in intrusions.take(15))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: TonalCard(
+                      color: p.tint,
+                      radius: 14,
+                      padding: const EdgeInsets.all(11),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${ev.appName} · ${ev.attempts}/3 · ${formatTimeShort(ev.ts)}',
+                            style: TextStyle(color: p.ink, fontWeight: FontWeight.w700, fontSize: 12.5),
+                          ),
+                          Text(ev.action, style: TextStyle(color: p.danger, fontSize: 11.5, fontWeight: FontWeight.w600)),
+                          if (ev.coords.isNotEmpty)
+                            Text(ev.coords.replaceAll('\n', ' · '), style: SText.caption(p.sub)),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

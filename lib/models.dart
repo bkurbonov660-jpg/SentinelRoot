@@ -376,27 +376,43 @@ class WipeLogEntry {
   }
 }
 
+class SirenOption {
+  final String id;
+  final String name;
+  final String description;
+  const SirenOption(this.id, this.name, this.description);
+}
+
 class CalendarNote {
   final String id;
   final String dateKey; // yyyy-mm-dd
   final String time;
+  final String endTime;
   final String title;
   final String note;
+  final String category; // 'work' | 'personal' | 'health' | 'important'
+  final String repeat; // 'none' | 'daily' | 'weekly' | 'monthly'
 
   const CalendarNote({
     required this.id,
     required this.dateKey,
     required this.time,
+    this.endTime = '',
     required this.title,
     required this.note,
+    this.category = 'personal',
+    this.repeat = 'none',
   });
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'dateKey': dateKey,
         'time': time,
+        'endTime': endTime,
         'title': title,
         'note': note,
+        'category': category,
+        'repeat': repeat,
       };
 
   factory CalendarNote.fromJson(Map<dynamic, dynamic> m) {
@@ -404,8 +420,11 @@ class CalendarNote {
       id: (m['id'] ?? '').toString(),
       dateKey: (m['dateKey'] ?? '').toString(),
       time: (m['time'] ?? '10:00').toString(),
+      endTime: (m['endTime'] ?? '').toString(),
       title: (m['title'] ?? '').toString(),
       note: (m['note'] ?? '').toString(),
+      category: (m['category'] ?? 'personal').toString(),
+      repeat: (m['repeat'] ?? 'none').toString(),
     );
   }
 }

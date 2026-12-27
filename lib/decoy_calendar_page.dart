@@ -8,8 +8,8 @@ import 'models.dart';
 import 'native_bridge.dart';
 import 'theme.dart';
 
-// Реалистичный светлый «Календарь» — настоящее прикрытие с локальными заметками!
-// Открывается на ТЕКУЩЕМ месяце. Скрытый вход: 3 нажатия на 5 февраля за 3 секунды.
+// Полноценный реальный «Календарь» (Месяц + Список/Повестка + Поиск + Категории + Повторы).
+// Секретный вход: нажмите 3 раза подряд на 5 февраля за 3 секунды.
 class DecoyCalendarPage extends StatefulWidget {
   const DecoyCalendarPage({super.key});
 
@@ -18,79 +18,133 @@ class DecoyCalendarPage extends StatefulWidget {
 }
 
 class _DecoyCalendarPageState extends State<DecoyCalendarPage> {
-  static const _notesKey = 'decoy_calendar_notes_v1';
+  static const _notesKey = 'decoy_calendar_notes_v2';
 
   late DateTime _focusedMonth;
   late DateTime _selectedDate;
-  List<CalendarNote> _userNotes = [];
+  String _viewMode = 'month'; // 'month' | 'agenda'
+  String _searchQuery = '';
+  bool _searching = false;
+  List<CalendarNote> _events = [];
 
   int _feb5TapCount = 0;
   DateTime? _firstFeb5TapTime;
   int _failedPinAttempts = 0;
 
-  static const List<String> _monthNames = [
+  static const _monthNames = [
     'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
     'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
   ];
+  static const _weekDays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
-  static const List<String> _weekDays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  static const _catLabels = {
+    'work': 'Работа',
+    'personal': 'Личное',
+    'health': 'Здоровье',
+    'important': 'Важно',
+  };
+
+  static const _catColors = {
+    'work': Color(0xFF1D4ED8),
+    'personal': Color(0xFF0A6B4A),
+    'health': Color(0xFF0D9488),
+    'important': Color(0xFFB3261E),
+  };
+
+  static const _repeatLabels = {
+    'none': 'Один раз',
+    'daily': 'Каждый день',
+    'weekly': 'Каждую неделю',
+    'monthly': 'Каждый месяц',
+  };
 
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
-    // Открываем ТЕКУЩИЙ месяц (не выдаём февраль!)
     _focusedMonth = DateTime(now.year, now.month, 1);
     _selectedDate = DateTime(now.year, now.month, now.day);
-    _loadNotes();
+    _loadEvents();
   }
 
-  Future<void> _loadNotes() async {
+  Future<void> _loadEvents() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_notesKey);
-    if (raw == null || raw.isEmpty) return;
-    try {
-      final list = jsonDecode(raw);
-      if (list is List && mounted) {
-        setState(() {
-          _userNotes = list
-              .whereType<Map>()
-              .map((e) => CalendarNote.fromJson(e))
-              .toList();
-        });
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _saveNotes() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _notesKey,
-      jsonEncode(_userNotes.map((e) => e.toJson()).toList()),
-    );
-  }
-
-  List<CalendarNote> _notesForDay(DateTime d) {
-    final key = dateKeyFromDate(d);
-    final custom = _userNotes.where((n) => n.dateKey == key).toList();
-    if (custom.isNotEmpty) return custom;
-    final seed = d.day % 4;
-    if (seed == 0) {
-      return [
-        CalendarNote(id: 's1', dateKey: key, time: '10:00', title: 'Планёрка с командой', note: 'Онлайн-встреча'),
-        CalendarNote(id: 's2', dateKey: key, time: '18:30', title: 'Покупки / продукты', note: 'Список в заметках'),
-      ];
-    } else if (seed == 2) {
-      return [
-        CalendarNote(id: 's3', dateKey: key, time: '14:00', title: 'Рабочий созвон', note: 'Повестка дня'),
-      ];
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final list = jsonDecode(raw);
+        if (list is List && mounted) {
+          setState(() {
+            _events = list.whereType<Map>().map((e) => CalendarNote.fromJson(e)).toList();
+          });
+          return;
+        }
+      } catch (_) {}
     }
-    return const [];
+    // Реалистичные стартовые события, чтобы календарь выглядел живым
+    final now = DateTime.now();
+    setState(() {
+      _events = [
+        CalendarNote(
+          id: 'init_1',
+          dateKey: dateKeyFromDate(now),
+          time: '10:00',
+          endTime: '11:00',
+          title: 'Планёрка и задачи на день',
+          note: 'Проверить почту и приоритеты',
+          category: 'work',
+        ),
+        CalendarNote(
+          id: 'init_2',
+          dateKey: dateKeyFromDate(now.add(const Duration(days: 1))),
+          time: '18:30',
+          title: 'Тренировка / прогулка',
+          note: 'Минимум 40 минут',
+          category: 'health',
+        ),
+        CalendarNote(
+          id: 'init_3',
+          dateKey: dateKeyFromDate(now.add(const Duration(days: 3))),
+          time: '14:00',
+          title: 'Покупки на неделю',
+          note: 'Список продуктов дома',
+          category: 'personal',
+        ),
+      ];
+    });
+  }
+
+  Future<void> _saveEvents() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_notesKey, jsonEncode(_events.map((e) => e.toJson()).toList()));
+  }
+
+  bool _occursOn(CalendarNote ev, DateTime date) {
+    final dk = dateKeyFromDate(date);
+    if (ev.dateKey == dk) return true;
+    final parts = ev.dateKey.split('-');
+    if (parts.length != 3) return false;
+    final start = DateTime(
+      int.tryParse(parts[0]) ?? 2000,
+      int.tryParse(parts[1]) ?? 1,
+      int.tryParse(parts[2]) ?? 1,
+    );
+    if (date.isBefore(start)) return false;
+    return switch (ev.repeat) {
+      'daily' => true,
+      'weekly' => date.weekday == start.weekday,
+      'monthly' => date.day == start.day,
+      _ => false,
+    };
+  }
+
+  List<CalendarNote> _eventsForDay(DateTime d) {
+    return _events.where((e) => _occursOn(e, d)).toList()
+      ..sort((a, b) => a.time.compareTo(b.time));
   }
 
   void _onDayTapped(DateTime date) {
     setState(() => _selectedDate = date);
-
     if (date.month == 2 && date.day == 5) {
       final now = DateTime.now();
       if (_firstFeb5TapTime == null ||
@@ -111,76 +165,213 @@ class _DecoyCalendarPageState extends State<DecoyCalendarPage> {
     }
   }
 
-  Future<void> _addEventDialog() async {
-    final titleCtl = TextEditingController();
-    final noteCtl = TextEditingController();
-    var pickedTime = const TimeOfDay(hour: 12, minute: 0);
+  Future<void> _openEventEditor({CalendarNote? existing}) async {
+    final titleCtl = TextEditingController(text: existing?.title ?? '');
+    final noteCtl = TextEditingController(text: existing?.note ?? '');
+    var category = existing?.category ?? 'personal';
+    var repeat = existing?.repeat ?? 'none';
+    var startTime = const TimeOfDay(hour: 10, minute: 0);
+    var endTime = const TimeOfDay(hour: 11, minute: 0);
+
+    if (existing != null) {
+      final tp = existing.time.split(':');
+      if (tp.length == 2) {
+        startTime = TimeOfDay(hour: int.tryParse(tp[0]) ?? 10, minute: int.tryParse(tp[1]) ?? 0);
+      }
+      final ep = existing.endTime.split(':');
+      if (ep.length == 2) {
+        endTime = TimeOfDay(hour: int.tryParse(ep[0]) ?? 11, minute: int.tryParse(ep[1]) ?? 0);
+      }
+    }
+
     try {
-      await showDialog<void>(
+      await showModalBottomSheet<void>(
         context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
         builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setS) => AlertDialog(
-            backgroundColor: SColor.calSurface,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            title: const Text(
-              'Новое событие',
-              style: TextStyle(color: SColor.calInk, fontWeight: FontWeight.w700),
+          builder: (ctx, setS) => Container(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.88),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
             ),
-            content: Column(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              12,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + MediaQuery.of(ctx).padding.bottom + 14,
+            ),
+            child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                TextField(
-                  controller: titleCtl,
-                  style: const TextStyle(color: SColor.calInk),
-                  decoration: const InputDecoration(
-                    labelText: 'Название',
-                    border: OutlineInputBorder(),
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECE8DF),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: noteCtl,
-                  style: const TextStyle(color: SColor.calInk),
-                  decoration: const InputDecoration(
-                    labelText: 'Заметка (необязательно)',
-                    border: OutlineInputBorder(),
-                  ),
+                const SizedBox(height: 14),
+                Text(
+                  existing == null ? 'Новое событие' : 'Редактировать событие',
+                  style: const TextStyle(color: Color(0xFF111113), fontSize: 17, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final t = await showTimePicker(context: ctx, initialTime: pickedTime);
-                    if (t != null) setS(() => pickedTime = t);
-                  },
-                  icon: const Icon(Icons.access_time, size: 18),
-                  label: Text('${pad2(pickedTime.hour)}:${pad2(pickedTime.minute)}'),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextField(
+                          controller: titleCtl,
+                          style: const TextStyle(color: Color(0xFF111113)),
+                          decoration: InputDecoration(
+                            hintText: 'Название события',
+                            filled: true,
+                            fillColor: const Color(0xFFF4F1EA),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: noteCtl,
+                          maxLines: 2,
+                          style: const TextStyle(color: Color(0xFF111113)),
+                          decoration: InputDecoration(
+                            hintText: 'Заметка или адрес (необязательно)',
+                            filled: true,
+                            fillColor: const Color(0xFFF4F1EA),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () async {
+                                  final t = await showTimePicker(context: ctx, initialTime: startTime);
+                                  if (t != null) setS(() => startTime = t);
+                                },
+                                style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                                icon: const Icon(Icons.schedule_rounded, size: 16),
+                                label: Text('Начало ${pad2(startTime.hour)}:${pad2(startTime.minute)}'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () async {
+                                  final t = await showTimePicker(context: ctx, initialTime: endTime);
+                                  if (t != null) setS(() => endTime = t);
+                                },
+                                style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                                icon: const Icon(Icons.timelapse_rounded, size: 16),
+                                label: Text('Конец ${pad2(endTime.hour)}:${pad2(endTime.minute)}'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        const Text('Категория', style: TextStyle(color: Color(0xFF52504A), fontWeight: FontWeight.w700, fontSize: 12)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final e in _catLabels.entries)
+                              ChoiceChip(
+                                label: Text(e.value),
+                                selected: category == e.key,
+                                selectedColor: _catColors[e.key],
+                                backgroundColor: const Color(0xFFECE8DF),
+                                labelStyle: TextStyle(
+                                  color: category == e.key ? Colors.white : const Color(0xFF111113),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                                shape: const StadiumBorder(),
+                                onSelected: (_) => setS(() => category = e.key),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        const Text('Повторение', style: TextStyle(color: Color(0xFF52504A), fontWeight: FontWeight.w700, fontSize: 12)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final e in _repeatLabels.entries)
+                              ChoiceChip(
+                                label: Text(e.value),
+                                selected: repeat == e.key,
+                                selectedColor: const Color(0xFF111113),
+                                backgroundColor: const Color(0xFFECE8DF),
+                                labelStyle: TextStyle(
+                                  color: repeat == e.key ? Colors.white : const Color(0xFF111113),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                                shape: const StadiumBorder(),
+                                onSelected: (_) => setS(() => repeat = e.key),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: FilledButton(
+                    onPressed: () async {
+                      final title = titleCtl.text.trim();
+                      if (title.isEmpty) return;
+                      final saved = CalendarNote(
+                        id: existing?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+                        dateKey: existing?.dateKey ?? dateKeyFromDate(_selectedDate),
+                        time: '${pad2(startTime.hour)}:${pad2(startTime.minute)}',
+                        endTime: '${pad2(endTime.hour)}:${pad2(endTime.minute)}',
+                        title: title,
+                        note: noteCtl.text.trim(),
+                        category: category,
+                        repeat: repeat,
+                      );
+                      setState(() {
+                        if (existing != null) {
+                          final idx = _events.indexWhere((x) => x.id == existing.id);
+                          if (idx >= 0) _events[idx] = saved;
+                        } else {
+                          _events.add(saved);
+                        }
+                      });
+                      await _saveEvents();
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF0A6B4A),
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text('Сохранить событие', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
                 ),
               ],
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Отмена'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  final title = titleCtl.text.trim();
-                  if (title.isEmpty) return;
-                  final entry = CalendarNote(
-                    id: DateTime.now().microsecondsSinceEpoch.toString(),
-                    dateKey: dateKeyFromDate(_selectedDate),
-                    time: '${pad2(pickedTime.hour)}:${pad2(pickedTime.minute)}',
-                    title: title,
-                    note: noteCtl.text.trim(),
-                  );
-                  setState(() => _userNotes.add(entry));
-                  await _saveNotes();
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                },
-                style: FilledButton.styleFrom(backgroundColor: SColor.calBlue),
-                child: const Text('Сохранить'),
-              ),
-            ],
           ),
         ),
       );
@@ -196,53 +387,35 @@ class _DecoyCalendarPageState extends State<DecoyCalendarPage> {
     try {
       await showDialog<void>(
         context: context,
-        barrierDismissible: true,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setS) => AlertDialog(
-            backgroundColor: SColor.calSurface,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            title: const Text(
-              'Синхронизация CalDAV',
-              style: TextStyle(color: SColor.calInk, fontWeight: FontWeight.w700, fontSize: 17),
-            ),
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+            title: const Text('Синхронизация CalDAV', style: TextStyle(color: Color(0xFF111113), fontWeight: FontWeight.w800, fontSize: 17)),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Укажите ключ сервера для обновления расписания:',
-                  style: TextStyle(color: SColor.calSub, fontSize: 13),
-                ),
-                const SizedBox(height: 12),
+                const Text('Введите ключ сервера:', style: TextStyle(color: Color(0xFF52504A), fontSize: 13)),
+                const SizedBox(height: 10),
                 TextField(
                   controller: ctl,
                   autofocus: true,
                   keyboardType: TextInputType.number,
                   obscureText: true,
-                  style: const TextStyle(
-                    color: SColor.calInk,
-                    fontSize: 20,
-                    letterSpacing: 6,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: const TextStyle(color: Color(0xFF111113), fontSize: 20, letterSpacing: 6, fontWeight: FontWeight.w700),
                   decoration: InputDecoration(
                     hintText: '••••',
                     errorText: errorMsg,
                     filled: true,
-                    fillColor: SColor.calBg,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: SColor.calBorder),
-                    ),
+                    fillColor: const Color(0xFFF4F1EA),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
                   ),
                 ),
               ],
             ),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Отмена', style: TextStyle(color: SColor.calSub)),
-              ),
+              TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
               FilledButton(
                 onPressed: () async {
                   final pin = ctl.text.trim();
@@ -253,10 +426,9 @@ class _DecoyCalendarPageState extends State<DecoyCalendarPage> {
                     Navigator.of(ctx).pop();
                     if (!mounted) return;
                     Navigator.of(context).pushReplacement(
-                      MaterialPageRoute(builder: (_) => const AstralCommandShell()),
+                      MaterialPageRoute(builder: (_) => const CalmCommandShell()),
                     );
                   } else if (res == 'DURESS') {
-                    // При Duress PIN тихо чистим цели и ОСТАЁМСЯ в обычном календаре!
                     _failedPinAttempts = 0;
                     if (ctx.mounted) Navigator.of(ctx).pop();
                     if (mounted) {
@@ -273,13 +445,12 @@ class _DecoyCalendarPageState extends State<DecoyCalendarPage> {
                     } else {
                       setS(() {
                         ctl.clear();
-                        // Не раскрываем, сколько попыток осталось
                         errorMsg = 'Неверный ключ сервера';
                       });
                     }
                   }
                 },
-                style: FilledButton.styleFrom(backgroundColor: SColor.calBlue),
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0A6B4A), shape: const StadiumBorder()),
                 child: const Text('Обновить'),
               ),
             ],
@@ -294,15 +465,28 @@ class _DecoyCalendarPageState extends State<DecoyCalendarPage> {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
+    const bg = Color(0xFFF4F1EA);
+    const card = Colors.white;
+    const tint = Color(0xFFECE8DF);
+    const ink = Color(0xFF111113);
+    const sub = Color(0xFF52504A);
+    const emerald = Color(0xFF0A6B4A);
+
     final daysInMonth = DateUtils.getDaysInMonth(_focusedMonth.year, _focusedMonth.month);
     final firstDay = DateTime(_focusedMonth.year, _focusedMonth.month, 1);
     final leadingBlanks = firstDay.weekday - 1;
-    final notes = _notesForDay(_selectedDate);
+    final dayEvents = _eventsForDay(_selectedDate);
+    final searchMatches = _searchQuery.trim().isEmpty
+        ? _events
+        : _events.where((e) {
+            final q = _searchQuery.trim().toLowerCase();
+            return e.title.toLowerCase().contains(q) || e.note.toLowerCase().contains(q);
+          }).toList();
 
     return Theme(
       data: ThemeData.light(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: SColor.calBg,
-        colorScheme: ColorScheme.fromSeed(seedColor: SColor.calBlue),
+        scaffoldBackgroundColor: bg,
+        colorScheme: ColorScheme.fromSeed(seedColor: emerald),
       ),
       child: PopScope(
         canPop: false,
@@ -310,242 +494,263 @@ class _DecoyCalendarPageState extends State<DecoyCalendarPage> {
           if (!didPop) SystemNavigator.pop();
         },
         child: Scaffold(
-          backgroundColor: SColor.calBg,
+          backgroundColor: bg,
           appBar: AppBar(
-            backgroundColor: SColor.calSurface,
+            backgroundColor: bg,
             surfaceTintColor: Colors.transparent,
             elevation: 0,
-            title: const Text(
-              'Календарь',
-              style: TextStyle(color: SColor.calInk, fontWeight: FontWeight.w700, fontSize: 19),
-            ),
+            title: _searching
+                ? TextField(
+                    autofocus: true,
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                    style: const TextStyle(color: ink),
+                    decoration: const InputDecoration(
+                      hintText: 'Поиск событий…',
+                      border: InputBorder.none,
+                    ),
+                  )
+                : const Text('Календарь', style: TextStyle(color: ink, fontWeight: FontWeight.w800, fontSize: 20)),
             actions: [
               IconButton(
-                tooltip: 'Сегодня',
-                onPressed: () {
-                  setState(() {
-                    _focusedMonth = DateTime(now.year, now.month, 1);
-                    _selectedDate = DateTime(now.year, now.month, now.day);
-                  });
-                },
-                icon: const Icon(Icons.today_rounded, color: SColor.calBlue),
+                onPressed: () => setState(() {
+                  _searching = !_searching;
+                  if (!_searching) _searchQuery = '';
+                }),
+                icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded, color: ink),
+              ),
+              IconButton(
+                onPressed: () => setState(() {
+                  _viewMode = _viewMode == 'month' ? 'agenda' : 'month';
+                }),
+                icon: Icon(
+                  _viewMode == 'month' ? Icons.view_agenda_outlined : Icons.calendar_month_rounded,
+                  color: ink,
+                ),
+              ),
+              IconButton(
+                onPressed: () => setState(() {
+                  _focusedMonth = DateTime(now.year, now.month, 1);
+                  _selectedDate = DateTime(now.year, now.month, now.day);
+                }),
+                icon: const Icon(Icons.today_rounded, color: emerald),
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton(
-            backgroundColor: SColor.calBlue,
+          floatingActionButton: FloatingActionButton.extended(
+            elevation: 0,
+            backgroundColor: emerald,
             foregroundColor: Colors.white,
-            onPressed: _addEventDialog,
-            child: const Icon(Icons.add_rounded),
+            shape: const StadiumBorder(),
+            onPressed: () => _openEventEditor(),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Событие', style: TextStyle(fontWeight: FontWeight.w700)),
           ),
           body: SafeArea(
-            child: Column(
-              children: [
-                Container(
-                  margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: SColor.calSurface,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: SColor.calBorder),
-                  ),
-                  child: Column(
+            child: _searching || _viewMode == 'agenda'
+                ? ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 92),
+                    itemCount: searchMatches.length,
+                    itemBuilder: (_, i) => _eventCard(searchMatches[i], card, ink, sub),
+                  )
+                : Column(
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          IconButton(
-                            onPressed: () => setState(() {
-                              _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month - 1, 1);
-                            }),
-                            icon: const Icon(Icons.chevron_left_rounded, color: SColor.calInk),
-                          ),
-                          Text(
-                            '${_monthNames[(_focusedMonth.month - 1) % 12]} ${_focusedMonth.year}',
-                            style: const TextStyle(
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.w700,
-                              color: SColor.calInk,
-                            ),
-                          ),
-                          IconButton(
-                            onPressed: () => setState(() {
-                              _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month + 1, 1);
-                            }),
-                            icon: const Icon(Icons.chevron_right_rounded, color: SColor.calInk),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          for (var i = 0; i < _weekDays.length; i++)
-                            Expanded(
-                              child: Center(
-                                child: Text(
-                                  _weekDays[i],
-                                  style: TextStyle(
-                                    color: i >= 5 ? const Color(0xFFDC2626) : SColor.calSub,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                      Container(
+                        margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(22)),
+                        child: Column(
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                IconButton(
+                                  onPressed: () => setState(() {
+                                    _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month - 1, 1);
+                                  }),
+                                  icon: const Icon(Icons.chevron_left_rounded, color: ink),
                                 ),
-                              ),
+                                Text(
+                                  '${_monthNames[(_focusedMonth.month - 1) % 12]} ${_focusedMonth.year}',
+                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: ink),
+                                ),
+                                IconButton(
+                                  onPressed: () => setState(() {
+                                    _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month + 1, 1);
+                                  }),
+                                  icon: const Icon(Icons.chevron_right_rounded, color: ink),
+                                ),
+                              ],
                             ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      GridView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: leadingBlanks + daysInMonth,
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 7,
-                          mainAxisSpacing: 4,
-                          crossAxisSpacing: 4,
-                          childAspectRatio: 1.15,
-                        ),
-                        itemBuilder: (_, idx) {
-                          if (idx < leadingBlanks) return const SizedBox.shrink();
-                          final day = idx - leadingBlanks + 1;
-                          final date = DateTime(_focusedMonth.year, _focusedMonth.month, day);
-                          final isSelected = _selectedDate.year == date.year &&
-                              _selectedDate.month == date.month &&
-                              _selectedDate.day == date.day;
-                          final isToday = now.year == date.year &&
-                              now.month == date.month &&
-                              now.day == date.day;
-                          final hasUserNote = _userNotes.any((n) => n.dateKey == dateKeyFromDate(date));
-
-                          return GestureDetector(
-                            onTap: () => _onDayTapped(date),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? SColor.calBlue
-                                    : (isToday ? SColor.calBlue.withValues(alpha: 0.12) : Colors.transparent),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    '$day',
-                                    style: TextStyle(
-                                      color: isSelected
-                                          ? Colors.white
-                                          : (isToday ? SColor.calBlue : SColor.calInk),
-                                      fontWeight: isSelected || isToday ? FontWeight.w700 : FontWeight.w500,
-                                      fontSize: 13.5,
-                                    ),
-                                  ),
-                                  if (hasUserNote)
-                                    Container(
-                                      margin: const EdgeInsets.only(top: 2),
-                                      width: 4,
-                                      height: 4,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: isSelected ? Colors.white : SColor.calBlue,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-                  child: Row(
-                    children: [
-                      Text(
-                        '${_selectedDate.day} ${_monthNames[(_selectedDate.month - 1) % 12]} ${_selectedDate.year}',
-                        style: const TextStyle(
-                          color: SColor.calSub,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: notes.isEmpty
-                      ? const Center(
-                          child: Text(
-                            'Нет запланированных событий',
-                            style: TextStyle(color: SColor.calSub, fontSize: 13),
-                          ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
-                          itemCount: notes.length,
-                          itemBuilder: (_, i) {
-                            final ev = notes[i];
-                            final isCustom = _userNotes.any((u) => u.id == ev.id);
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 8),
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: SColor.calSurface,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(color: SColor.calBorder),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                    decoration: BoxDecoration(
-                                      color: SColor.calBlue.withValues(alpha: 0.1),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      ev.time,
-                                      style: const TextStyle(
-                                        color: SColor.calBlue,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12.5,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
+                            Row(
+                              children: [
+                                for (var i = 0; i < 7; i++)
                                   Expanded(
+                                    child: Center(
+                                      child: Text(
+                                        _weekDays[i],
+                                        style: TextStyle(
+                                          color: i >= 5 ? const Color(0xFFB3261E) : sub,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            GridView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              itemCount: leadingBlanks + daysInMonth,
+                              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 7,
+                                mainAxisSpacing: 4,
+                                crossAxisSpacing: 4,
+                                childAspectRatio: 1.12,
+                              ),
+                              itemBuilder: (_, idx) {
+                                if (idx < leadingBlanks) return const SizedBox.shrink();
+                                final day = idx - leadingBlanks + 1;
+                                final date = DateTime(_focusedMonth.year, _focusedMonth.month, day);
+                                final isSel = _selectedDate.year == date.year &&
+                                    _selectedDate.month == date.month &&
+                                    _selectedDate.day == date.day;
+                                final isToday = now.year == date.year &&
+                                    now.month == date.month &&
+                                    now.day == date.day;
+                                final evs = _eventsForDay(date);
+
+                                return GestureDetector(
+                                  onTap: () => _onDayTapped(date),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: isSel
+                                          ? emerald
+                                          : (isToday ? tint : Colors.transparent),
+                                      shape: BoxShape.circle,
+                                    ),
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisAlignment: MainAxisAlignment.center,
                                       children: [
                                         Text(
-                                          ev.title,
-                                          style: const TextStyle(
-                                            color: SColor.calInk,
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 14,
+                                          '$day',
+                                          style: TextStyle(
+                                            color: isSel ? Colors.white : (isToday ? emerald : ink),
+                                            fontWeight: isSel || isToday ? FontWeight.w800 : FontWeight.w600,
+                                            fontSize: 13.5,
                                           ),
                                         ),
-                                        if (ev.note.isNotEmpty)
-                                          Text(
-                                            ev.note,
-                                            style: const TextStyle(color: SColor.calSub, fontSize: 12),
+                                        if (evs.isNotEmpty)
+                                          Row(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            children: [
+                                              for (final e in evs.take(3))
+                                                Container(
+                                                  margin: const EdgeInsets.only(top: 2, left: 1, right: 1),
+                                                  width: 4,
+                                                  height: 4,
+                                                  decoration: BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    color: isSel
+                                                        ? Colors.white
+                                                        : (_catColors[e.category] ?? emerald),
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                       ],
                                     ),
                                   ),
-                                  if (isCustom)
-                                    IconButton(
-                                      onPressed: () async {
-                                        setState(() => _userNotes.removeWhere((u) => u.id == ev.id));
-                                        await _saveNotes();
-                                      },
-                                      icon: const Icon(Icons.delete_outline_rounded, color: SColor.calSub, size: 20),
-                                    ),
-                                ],
-                              ),
-                            );
-                          },
+                                );
+                              },
+                            ),
+                          ],
                         ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                        child: Row(
+                          children: [
+                            Text(
+                              '${_selectedDate.day} ${_monthNames[(_selectedDate.month - 1) % 12]} ${_selectedDate.year}',
+                              style: const TextStyle(color: sub, fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                            const Spacer(),
+                            Text(
+                              '${dayEvents.length} событ.',
+                              style: const TextStyle(color: sub, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: dayEvents.isEmpty
+                            ? const Center(
+                                child: Text('На этот день ничего не запланировано', style: TextStyle(color: sub, fontSize: 13.5)),
+                              )
+                            : ListView.builder(
+                                padding: const EdgeInsets.fromLTRB(16, 6, 16, 92),
+                                itemCount: dayEvents.length,
+                                itemBuilder: (_, i) => _eventCard(dayEvents[i], card, ink, sub),
+                              ),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _eventCard(CalendarNote ev, Color card, Color ink, Color sub) {
+    final col = _catColors[ev.category] ?? const Color(0xFF0A6B4A);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(18)),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => _openEventEditor(existing: ev),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Container(
+                  width: 4,
+                  height: 38,
+                  decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(99)),
+                ),
+                const SizedBox(width: 12),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(ev.time, style: TextStyle(color: col, fontWeight: FontWeight.w800, fontSize: 13)),
+                    if (ev.endTime.isNotEmpty)
+                      Text(ev.endTime, style: TextStyle(color: sub, fontSize: 11)),
+                  ],
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(ev.title, style: TextStyle(color: ink, fontWeight: FontWeight.w700, fontSize: 14)),
+                      if (ev.note.isNotEmpty)
+                        Text(ev.note, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: sub, fontSize: 12)),
+                      if (ev.repeat != 'none')
+                        Text(_repeatLabels[ev.repeat] ?? '', style: TextStyle(color: col, fontSize: 11, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () async {
+                    setState(() => _events.removeWhere((x) => x.id == ev.id));
+                    await _saveEvents();
+                  },
+                  icon: Icon(Icons.delete_outline_rounded, color: sub, size: 20),
                 ),
               ],
             ),

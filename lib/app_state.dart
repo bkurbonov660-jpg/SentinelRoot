@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'models.dart';
 import 'native_bridge.dart';
 
-// Общая функция расчёта дедлайна (единая логика с Kotlin PulseEngine.computeNextDeadlineMs)
+// Единая формула расчёта дедлайна (совпадает с Kotlin PulseEngine.computeNextDeadlineMs)
 int computeNextTriggerTimestamp({
   required int nowMs,
   required int lastConfirmMs,
@@ -42,14 +42,21 @@ class AppState extends ChangeNotifier {
   bool onboardingDismissed = false;
   bool loading = false;
 
-  // Скрытый режим через Календарь
-  bool stealthCalendarMode = false;
+  // Тема (Obsidian Dark vs Warm Editorial Cream)
+  bool isDarkTheme = true;
 
-  // Telegram (НИКАКИХ открытых PIN-кодов в Dart и SharedPreferences!)
+  // Прикрытие: 'none' | 'calendar' | 'calculator'
+  String disguiseMode = 'none';
+  bool get stealthCalendarMode => disguiseMode == 'calendar';
+
+  // Выбранная сирена: 'classic' | 'pulsar' | 'airraid' | 'strobe' | 'combo'
+  String selectedSiren = 'classic';
+
+  // Telegram (PIN-коды в Dart НЕ хранятся!)
   String telegramChatId = '8271593233';
   bool telegramConfigured = false;
 
-  // Настройки Часового
+  // Часовой
   bool wipeEnabled = false;
   int wipeIntervalHours = 24;
   int lastOwnerConfirmTs = DateTime.now().millisecondsSinceEpoch;
@@ -67,14 +74,12 @@ class AppState extends ChangeNotifier {
   DiagnosticsSnapshot diagnostics = const DiagnosticsSnapshot();
   AppGuardConfig guardConfig = const AppGuardConfig();
 
-  // Раздельная реактивность для устранения лагов:
-  // 1-секундные тики обновляют ТОЛЬКО виджеты скорости и живых таймеров!
+  // Лёгкая раздельная реактивность — исключает лишние перерисовки!
   String speedIfaceMode = 'auto';
   final ValueNotifier<NetSpeedSnapshot> speedNotifier =
       ValueNotifier<NetSpeedSnapshot>(const NetSpeedSnapshot());
   final ValueNotifier<int> clockTickNotifier = ValueNotifier<int>(0);
-  final List<int> rxSpeedHistory = List<int>.filled(30, 0, growable: true);
-  final List<int> txSpeedHistory = List<int>.filled(30, 0, growable: true);
+  final List<int> rxSpeedHistory = List<int>.filled(24, 0, growable: true);
 
   PowerStateSnapshot power = const PowerStateSnapshot(
     bootTimeTs: 0,
@@ -99,7 +104,7 @@ class AppState extends ChangeNotifier {
   int totalBlockedCount = 0;
 
   Timer? _pollTimer;
-  Timer? _secondTimer;
+  Timer? _speedTimer;
   bool _lifecycleActive = true;
   bool _speedBusy = false;
   bool _refreshBusy = false;
@@ -144,14 +149,26 @@ class AppState extends ChangeNotifier {
     return hasApp || hasFile || factoryResetEnabled;
   }
 
-  Future<void> init() async {
+  // БЫСТРЫЙ СТАРТ (~15 мс): читаем ТОЛЬКО локальные настройки!
+  // Нативные данные подгружаются ПОСЛЕ первого кадра (никакого чёрного экрана при запуске).
+  Future<void> initFast() async {
     _prefs = await SharedPreferences.getInstance();
+    isDarkTheme = _prefs?.getBool('ui_dark_theme') ?? true;
     showBackgroundRadar = _prefs?.getBool('ui_bg_radar') ?? true;
     showPowerHistory = _prefs?.getBool('ui_pwr_hist') ?? true;
     includeSystemApps = _prefs?.getBool('ui_sys_apps') ?? false;
     onboardingDismissed = _prefs?.getBool('ui_onboarding_done') ?? false;
-    stealthCalendarMode = _prefs?.getBool('stealth_calendar_mode') ?? false;
     speedIfaceMode = _prefs?.getString('speed_iface_mode') ?? 'auto';
+    selectedSiren = _prefs?.getString('selected_siren') ?? 'classic';
+
+    final savedDisguise = _prefs?.getString('disguise_mode');
+    if (savedDisguise != null && savedDisguise.isNotEmpty) {
+      disguiseMode = savedDisguise;
+    } else if (_prefs?.getBool('stealth_calendar_mode') == true) {
+      disguiseMode = 'calendar';
+    } else {
+      disguiseMode = 'none';
+    }
 
     wipeEnabled = _prefs?.getBool('wipe_enabled') ?? false;
     wipeIntervalHours = _prefs?.getInt('wipe_hours') ?? 24;
@@ -164,11 +181,11 @@ class AppState extends ChangeNotifier {
     factoryResetEnabled = _prefs?.getBool('wipe_factory_reset') ?? false;
     telegramChatId = _prefs?.getString('tg_chat_id') ?? '8271593233';
 
-    // Удаляем старые небезопасные открытые PIN из SharedPreferences, если остались от v6
-    await _prefs?.remove('wipe_owner_pin');
-    await _prefs?.remove('wipe_duress_pin');
-    await _prefs?.remove('pc_access_pin');
-    await _prefs?.remove('tg_bot_token');
+    // Очистка старых небезопасных открытых PIN-полей
+    unawaited(_prefs?.remove('wipe_owner_pin') ?? Future.value(false));
+    unawaited(_prefs?.remove('wipe_duress_pin') ?? Future.value(false));
+    unawaited(_prefs?.remove('pc_access_pin') ?? Future.value(false));
+    unawaited(_prefs?.remove('tg_bot_token') ?? Future.value(false));
 
     lastOwnerConfirmTs = _prefs?.getInt('wipe_last_confirm') ??
         DateTime.now().millisecondsSinceEpoch;
@@ -185,26 +202,18 @@ class AppState extends ChangeNotifier {
         }
       } catch (_) {}
     }
-
-    await refreshData();
-    _startRealtimeTimers();
   }
 
-  void dismissOnboarding() {
-    onboardingDismissed = true;
-    _prefs?.setBool('ui_onboarding_done', true);
-    notifyListeners();
+  void startBackgroundSync() {
+    if (_speedTimer != null) return;
+    unawaited(refreshData(silent: true));
+    _startTimers();
   }
 
-  void resetOnboarding() {
-    onboardingDismissed = false;
-    _prefs?.setBool('ui_onboarding_done', false);
-    notifyListeners();
-  }
-
-  void _startRealtimeTimers() {
-    _secondTimer?.cancel();
-    _secondTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+  void _startTimers() {
+    _speedTimer?.cancel();
+    // 2-секундный интервал — плавный график без тормозов и нагрева CPU
+    _speedTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
       if (!_lifecycleActive) return;
       final now = DateTime.now().millisecondsSinceEpoch;
       _localTickMs = now - _lastSyncWallMs;
@@ -214,10 +223,8 @@ class AppState extends ChangeNotifier {
       _speedBusy = true;
       try {
         final spd = await NativeBridge.getNetSpeed(ifaceMode: speedIfaceMode);
-        if (rxSpeedHistory.length >= 30) rxSpeedHistory.removeAt(0);
-        if (txSpeedHistory.length >= 30) txSpeedHistory.removeAt(0);
+        if (rxSpeedHistory.length >= 24) rxSpeedHistory.removeAt(0);
         rxSpeedHistory.add(spd.rxBps);
-        txSpeedHistory.add(spd.txBps);
         speedNotifier.value = spd;
       } finally {
         _speedBusy = false;
@@ -225,30 +232,50 @@ class AppState extends ChangeNotifier {
     });
 
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+    // Пассивный опрос раз в 45 секунд (и моментальные оптимистичные обновления на нажатия)
+    _pollTimer = Timer.periodic(const Duration(seconds: 45), (_) {
       if (!_lifecycleActive) return;
-      refreshData(silent: true);
+      unawaited(refreshData(silent: true));
     });
   }
 
   void setLifecycleActive(bool active) {
     _lifecycleActive = active;
     if (active) {
-      refreshData(silent: true);
-      _startRealtimeTimers();
+      _startTimers();
+      unawaited(refreshData(silent: true));
     } else {
-      _secondTimer?.cancel();
+      _speedTimer?.cancel();
       _pollTimer?.cancel();
     }
   }
 
-  void cycleSpeedIfaceMode() {
-    final next = switch (speedIfaceMode) {
-      'auto' => 'wifi',
-      'wifi' => 'mobile',
-      _ => 'auto',
-    };
-    setSpeedIfaceMode(next);
+  void setDarkTheme(bool dark) {
+    if (isDarkTheme == dark) return;
+    isDarkTheme = dark;
+    _prefs?.setBool('ui_dark_theme', dark);
+    notifyListeners();
+  }
+
+  Future<void> setDisguiseMode(String mode) async {
+    disguiseMode = mode;
+    await _prefs?.setString('disguise_mode', mode);
+    await _prefs?.setBool('stealth_calendar_mode', mode == 'calendar');
+    notifyListeners();
+    await NativeBridge.setDisguiseMode(mode);
+  }
+
+  Future<void> setSelectedSiren(String sirenId) async {
+    selectedSiren = sirenId;
+    await _prefs?.setString('selected_siren', sirenId);
+    notifyListeners();
+    await NativeBridge.setSelectedSiren(sirenId);
+  }
+
+  void dismissOnboarding() {
+    onboardingDismissed = true;
+    _prefs?.setBool('ui_onboarding_done', true);
+    notifyListeners();
   }
 
   void setSpeedIfaceMode(String mode) {
@@ -256,20 +283,10 @@ class AppState extends ChangeNotifier {
     speedIfaceMode = mode;
     rxSpeedHistory
       ..clear()
-      ..addAll(List<int>.filled(30, 0));
-    txSpeedHistory
-      ..clear()
-      ..addAll(List<int>.filled(30, 0));
+      ..addAll(List<int>.filled(24, 0));
     _prefs?.setString('speed_iface_mode', mode);
     speedNotifier.value = NetSpeedSnapshot(iface: mode);
     notifyListeners();
-  }
-
-  Future<void> setStealthCalendar(bool v) async {
-    stealthCalendarMode = v;
-    await _prefs?.setBool('stealth_calendar_mode', v);
-    await NativeBridge.setStealthCalendarMode(v);
-    await refreshData(silent: true);
   }
 
   Future<void> setPeriod(String p) async {
@@ -351,12 +368,8 @@ class AppState extends ChangeNotifier {
             triggerMinute = (wm['triggerMinute'] as num).toInt();
           }
           if (wm['silent'] is bool) silentWipeMode = wm['silent'] as bool;
-          if (wm['wipeAppsEnabled'] is bool) {
-            wipeAppsEnabled = wm['wipeAppsEnabled'] as bool;
-          }
-          if (wm['wipeFilesEnabled'] is bool) {
-            wipeFilesEnabled = wm['wipeFilesEnabled'] as bool;
-          }
+          if (wm['wipeAppsEnabled'] is bool) wipeAppsEnabled = wm['wipeAppsEnabled'] as bool;
+          if (wm['wipeFilesEnabled'] is bool) wipeFilesEnabled = wm['wipeFilesEnabled'] as bool;
           if (wm['factoryResetEnabled'] is bool) {
             factoryResetEnabled = wm['factoryResetEnabled'] as bool;
           }
@@ -393,30 +406,80 @@ class AppState extends ChangeNotifier {
     return ok;
   }
 
+  // Оптимистичное мгновенное обновление UI (0 мс задержка!)
   Future<void> toggleFirewallForApp(AppUsageItem item) async {
-    await NativeBridge.toggleAppFirewall(item.uid, item.packageName, !item.isNetBlocked);
-    await refreshData(silent: true);
+    final nextBlock = !item.isNetBlocked;
+    apps = apps.map((a) {
+      if (a.packageName != item.packageName) return a;
+      return AppUsageItem(
+        packageName: a.packageName,
+        appName: a.appName,
+        uid: a.uid,
+        usageMs: a.usageMs,
+        lastUsedTs: a.lastUsedTs,
+        mobileBytes: a.mobileBytes,
+        wifiBytes: a.wifiBytes,
+        isSystem: a.isSystem,
+        isFrozen: a.isFrozen,
+        isNetBlocked: nextBlock,
+        dailyLimitMinutes: a.dailyLimitMinutes,
+      );
+    }).toList();
+    totalBlockedCount = apps.where((a) => a.isNetBlocked).length;
+    notifyListeners();
+    await NativeBridge.toggleAppFirewall(item.uid, item.packageName, nextBlock);
   }
 
   Future<void> toggleFreezeForApp(String pkg, bool freeze) async {
+    apps = apps.map((a) {
+      if (a.packageName != pkg) return a;
+      return AppUsageItem(
+        packageName: a.packageName,
+        appName: a.appName,
+        uid: a.uid,
+        usageMs: a.usageMs,
+        lastUsedTs: a.lastUsedTs,
+        mobileBytes: a.mobileBytes,
+        wifiBytes: a.wifiBytes,
+        isSystem: a.isSystem,
+        isFrozen: freeze,
+        isNetBlocked: a.isNetBlocked,
+        dailyLimitMinutes: a.dailyLimitMinutes,
+      );
+    }).toList();
+    notifyListeners();
     await NativeBridge.toggleAppFreeze(pkg, freeze);
-    await refreshData(silent: true);
   }
 
   Future<void> killAndCleanApp(String pkg) async {
     await NativeBridge.forceStopAndClearCache(pkg);
-    await refreshData(silent: true);
   }
 
   Future<String> boostRamAndPurgeCaches() async {
     final msg = await NativeBridge.purgeSystemRamAndCaches();
-    await refreshData(silent: true);
+    unawaited(refreshData(silent: true));
     return msg;
   }
 
   Future<void> setDailyLimitForApp(String pkg, int minutes) async {
+    apps = apps.map((a) {
+      if (a.packageName != pkg) return a;
+      return AppUsageItem(
+        packageName: a.packageName,
+        appName: a.appName,
+        uid: a.uid,
+        usageMs: a.usageMs,
+        lastUsedTs: a.lastUsedTs,
+        mobileBytes: a.mobileBytes,
+        wifiBytes: a.wifiBytes,
+        isSystem: a.isSystem,
+        isFrozen: a.isFrozen,
+        isNetBlocked: a.isNetBlocked,
+        dailyLimitMinutes: minutes,
+      );
+    }).toList();
+    notifyListeners();
     await NativeBridge.setAppDailyLimit(pkg, minutes);
-    await refreshData(silent: true);
   }
 
   Future<void> _persistWipeSettings({
@@ -472,8 +535,8 @@ class AppState extends ChangeNotifier {
       payload['telegramBotToken'] = newTelegramToken.trim();
     }
 
-    await NativeBridge.saveAutoWipeConfig(payload);
     notifyListeners();
+    await NativeBridge.saveAutoWipeConfig(payload);
   }
 
   Future<bool> setWipeEnabled(bool v) async {
@@ -535,17 +598,15 @@ class AppState extends ChangeNotifier {
       newTelegramToken: newTgToken,
       clearTelegramToken: clearTgToken,
     );
-    await refreshData(silent: true);
+    unawaited(refreshData(silent: true));
   }
 
   Future<void> confirmOwnerPresent() async {
     lastOwnerConfirmTs = DateTime.now().millisecondsSinceEpoch;
     await NativeBridge.confirmOwnerCheckIn();
     await _persistWipeSettings();
-    await refreshData(silent: true);
   }
 
-  // Строгая проверка PIN ТОЛЬКО через нативный PBKDF2 (без открытых строк в Dart!)
   Future<String> verifyPinCentralized(String enteredPin, {bool triggerSideEffects = true}) async {
     final clean = enteredPin.trim();
     if (clean.isEmpty) return 'WRONG';
@@ -610,7 +671,12 @@ class AppState extends ChangeNotifier {
       defaultMode: nextMode,
       protectedApps: nextList,
     );
-    await refreshData(silent: true);
+  }
+
+  Future<bool> hideAppManually(String pkg, String label) async {
+    final ok = await NativeBridge.hideAppManually(pkg, label);
+    if (ok) await refreshData(silent: true);
+    return ok;
   }
 
   Future<bool> pauseGuard(int minutes, String pin) async {
@@ -638,7 +704,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
-    _secondTimer?.cancel();
+    _speedTimer?.cancel();
     _pollTimer?.cancel();
     speedNotifier.dispose();
     clockTickNotifier.dispose();

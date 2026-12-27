@@ -35,13 +35,13 @@ class NativeBridge {
   static Future<Uint8List?> getAppIcon(String pkg) async {
     if (pkg.isEmpty) return null;
     if (_iconMemCache.containsKey(pkg)) return _iconMemCache[pkg];
-    if (_iconInFlight.contains(pkg)) return null;
+    if (_iconInFlight.contains(pkg) || _iconInFlight.length >= 3) return null;
     _iconInFlight.add(pkg);
     try {
       final b64 = await _ch.invokeMethod<String>('getAppIcon', {'pkg': pkg});
       if (b64 != null && b64.isNotEmpty) {
         final bytes = base64Decode(b64);
-        if (_iconMemCache.length > 180) {
+        if (_iconMemCache.length > 160) {
           _iconMemCache.remove(_iconMemCache.keys.first);
         }
         _iconMemCache[pkg] = bytes;
@@ -393,9 +393,13 @@ class NativeBridge {
     }
   }
 
-  static Future<bool> startTestSiren({int durationMs = 5000}) async {
+  static Future<bool> startTestSiren({int durationMs = 4500, String? sirenId}) async {
     try {
-      return (await _ch.invokeMethod<bool>('startTestSiren', {'durationMs': durationMs})) ?? false;
+      return (await _ch.invokeMethod<bool>('startTestSiren', {
+            'durationMs': durationMs,
+            if (sirenId != null) 'sirenId': sirenId,
+          })) ??
+          false;
     } catch (_) {
       return false;
     }
@@ -405,6 +409,42 @@ class NativeBridge {
     try {
       await _ch.invokeMethod<bool>('stopTestSiren');
     } catch (_) {}
+  }
+
+  static Future<bool> setDisguiseMode(String mode) async {
+    try {
+      return (await _ch.invokeMethod<bool>('setDisguiseMode', {'mode': mode})) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> setSelectedSiren(String sirenId) async {
+    try {
+      return (await _ch.invokeMethod<bool>('setSelectedSiren', {'sirenId': sirenId})) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String> getSelectedSiren() async {
+    try {
+      return (await _ch.invokeMethod<String>('getSelectedSiren')) ?? 'classic';
+    } catch (_) {
+      return 'classic';
+    }
+  }
+
+  static Future<bool> hideAppManually(String pkg, String label) async {
+    try {
+      return (await _ch.invokeMethod<bool>('hideAppManually', {
+            'pkg': pkg,
+            'label': label,
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<bool> triggerManualPanic({String reason = 'ручная активация тревоги'}) async {

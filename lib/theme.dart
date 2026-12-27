@@ -1,91 +1,157 @@
 import 'package:flutter/material.dart';
 
-// Astral Sentinel — между строгой классикой и спокойным техно-фэнтези
-// Глубокий обсидиан, мягкое индиго-свечение, ясные акценты и высокая читаемость
-class SColor {
-  static const bg = Color(0xFF070910);
-  static const bgAura = Color(0xFF0E1426);
-  static const panel = Color(0xFF0F1524);
-  static const card = Color(0xFF151D31);
-  static const cardHigh = Color(0xFF1C2640);
-  static const border = Color(0xFF263250);
-  static const borderBright = Color(0xFF394B76);
+// Modern Calm Fintech Minimalism:
+// Obsidian Dark + Warm Editorial Cream
+// Borderless Tonal Surfaces (elevation: 0, no borders, no shadows) + Capsule buttons
+class SPalette {
+  final bool isDark;
+  final Color bg;
+  final Color card;
+  final Color tint;
+  final Color ink;
+  final Color sub;
+  final Color primary;
+  final Color onPrimary;
+  final Color gold;
+  final Color onGold;
+  final Color goldText;
+  final Color info;
+  final Color danger;
+  final Color dockBg;
+  final Color dockActive;
+  final Color dockOnActive;
+  final Color dockInactive;
 
-  static const ink = Color(0xFFF3F6FC);
-  static const sub = Color(0xFF9AA8C7);
-  static const dim = Color(0xFF667698);
+  const SPalette({
+    required this.isDark,
+    required this.bg,
+    required this.card,
+    required this.tint,
+    required this.ink,
+    required this.sub,
+    required this.primary,
+    required this.onPrimary,
+    required this.gold,
+    required this.onGold,
+    required this.goldText,
+    required this.info,
+    required this.danger,
+    required this.dockBg,
+    required this.dockActive,
+    required this.dockOnActive,
+    required this.dockInactive,
+  });
 
-  static const cyan = Color(0xFF38BDF8); // Лёд / навигация / фокус
-  static const violet = Color(0xFFA78BFA); // Аметист / идентичность / стелс
-  static const emerald = Color(0xFF2DD4BF); // Нефрит / защита в норме / Wi-Fi
-  static const amber = Color(0xFFFBBF24); // Янтарь / предупреждение / лимиты
-  static const crimson = Color(0xFFFB7185); // Рубин / блокировка / очистка / тревога
+  static const dark = SPalette(
+    isDark: true,
+    bg: Color(0xFF09090B),
+    card: Color(0xFF141418),
+    tint: Color(0xFF1E1E24),
+    ink: Color(0xFFF5F3EE),
+    sub: Color(0xFF9E9B93),
+    primary: Color(0xFF39E5A5),
+    onPrimary: Color(0xFF042216),
+    gold: Color(0xFFF5C84C),
+    onGold: Color(0xFF241900),
+    goldText: Color(0xFFF5C84C),
+    info: Color(0xFF72B8FF),
+    danger: Color(0xFFFF827A),
+    dockBg: Color(0xFF141418),
+    dockActive: Color(0xFFF5C84C),
+    dockOnActive: Color(0xFF241900),
+    dockInactive: Color(0xFF9E9B93),
+  );
 
-  // Дневная палитра для максимально реалистичного прикрытия «Календарь»
-  static const calBg = Color(0xFFF8FAFC);
-  static const calSurface = Color(0xFFFFFFFF);
-  static const calBorder = Color(0xFFE2E8F0);
-  static const calInk = Color(0xFF0F172A);
-  static const calSub = Color(0xFF64748B);
-  static const calBlue = Color(0xFF2563EB);
+  static const light = SPalette(
+    isDark: false,
+    bg: Color(0xFFF4F1EA),
+    card: Color(0xFFFFFFFF),
+    tint: Color(0xFFECE8DF),
+    ink: Color(0xFF111113),
+    sub: Color(0xFF52504A),
+    primary: Color(0xFF0A6B4A),
+    onPrimary: Color(0xFFFFFFFF),
+    gold: Color(0xFFF2BE2C),
+    onGold: Color(0xFF1F1600),
+    goldText: Color(0xFF7D5600),
+    info: Color(0xFF1D4ED8),
+    danger: Color(0xFFB3261E),
+    dockBg: Color(0xFF151518),
+    dockActive: Color(0xFFF2BE2C),
+    dockOnActive: Color(0xFF1F1600),
+    dockInactive: Color(0xFFB4B0A8),
+  );
+}
+
+class SPaletteScope extends InheritedWidget {
+  final SPalette palette;
+  const SPaletteScope({required this.palette, required super.child, super.key});
+
+  static SPalette of(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<SPaletteScope>();
+    return scope?.palette ?? SPalette.dark;
+  }
+
+  @override
+  bool updateShouldNotify(covariant SPaletteScope oldWidget) =>
+      oldWidget.palette.isDark != palette.isDark;
 }
 
 class SText {
   static const String fontFamily = 'Roboto';
 
-  static const TextStyle display = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 28,
-    fontWeight: FontWeight.w800,
-    color: SColor.ink,
-    letterSpacing: -0.6,
-    height: 1.15,
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
+  static TextStyle hero(Color color) => TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        color: color,
+        letterSpacing: -0.7,
+        height: 1.12,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
 
-  static const TextStyle title = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 16.5,
-    fontWeight: FontWeight.w800,
-    color: SColor.ink,
-    letterSpacing: -0.25,
-    height: 1.25,
-  );
+  static TextStyle title(Color color) => TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 16,
+        fontWeight: FontWeight.w800,
+        color: color,
+        letterSpacing: -0.25,
+        height: 1.25,
+      );
 
-  static const TextStyle body = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 13,
-    fontWeight: FontWeight.w500,
-    color: SColor.sub,
-    height: 1.38,
-  );
+  static TextStyle body(Color color) => TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w500,
+        color: color,
+        height: 1.38,
+      );
 
-  static const TextStyle section = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 11,
-    fontWeight: FontWeight.w800,
-    color: SColor.sub,
-    letterSpacing: 0.9,
-    height: 1.2,
-  );
+  static TextStyle caption(Color color) => TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        color: color,
+        height: 1.3,
+      );
 
-  static const TextStyle metric = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 20,
-    fontWeight: FontWeight.w800,
-    color: SColor.ink,
-    letterSpacing: -0.35,
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
+  static TextStyle label(Color color) => TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        color: color,
+        letterSpacing: 0.4,
+        height: 1.2,
+      );
 
-  static const TextStyle mono = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 12.5,
-    fontWeight: FontWeight.w700,
-    color: SColor.ink,
-    letterSpacing: 0.1,
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
+  static TextStyle metric(Color color) => TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 22,
+        fontWeight: FontWeight.w800,
+        color: color,
+        letterSpacing: -0.4,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
 }
 
 String pad2(int n) => n.toString().padLeft(2, '0');

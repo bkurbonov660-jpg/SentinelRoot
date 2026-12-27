@@ -619,10 +619,30 @@ class MainActivity : FlutterActivity() {
                         val pin = args?.get("pin") as? String ?: ""
                         runBg(result) { AppGuardEngine.clearIntrusionLog(applicationContext, pin) }
                     }
+                    "setDisguiseMode" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val mode = args?.get("mode") as? String ?: "none"
+                        runBg(result) { PulseEngine.setDisguiseMode(applicationContext, mode) }
+                    }
+                    "setSelectedSiren" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val sirenId = args?.get("sirenId") as? String ?: "classic"
+                        runBg(result) { PulseEngine.setSelectedSiren(applicationContext, sirenId) }
+                    }
+                    "getSelectedSiren" -> {
+                        runBg(result) { PulseEngine.getSelectedSiren(applicationContext) }
+                    }
+                    "hideAppManually" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val pkg = args?.get("pkg") as? String ?: ""
+                        val label = args?.get("label") as? String ?: pkg
+                        runBg(result) { AppGuardEngine.hideAppManually(applicationContext, pkg, label) }
+                    }
                     "startTestSiren" -> {
                         val args = call.arguments as? Map<*, *>
-                        val durationMs = (args?.get("durationMs") as? Number)?.toLong() ?: 5000L
-                        runBg(result) { SirenTester.startTest(applicationContext, durationMs) }
+                        val durationMs = (args?.get("durationMs") as? Number)?.toLong() ?: 4500L
+                        val sirenId = args?.get("sirenId") as? String
+                        runBg(result) { SirenTester.startTest(applicationContext, durationMs, sirenId) }
                     }
                     "stopTestSiren" -> {
                         runBg(result) {
@@ -1366,42 +1386,72 @@ object PulseEngine {
         }.toString()
     }
 
-    // МОДУЛЬ 2: Безопасное переключение между MainAlias и CalendarAlias (всегда ровно 1 иконка!)
-    fun setStealthCalendarMode(ctx: Context, enabled: Boolean): Boolean {
+    private val VALID_SIRENS = setOf("classic", "pulsar", "airraid", "strobe", "combo")
+
+    fun setSelectedSiren(ctx: Context, sirenId: String): Boolean {
+        val clean = if (sirenId in VALID_SIRENS) sirenId else "classic"
         val sp = ctx.getSharedPreferences(SEC_PREFS, Context.MODE_PRIVATE)
-        sp.edit().putBoolean("stealth_calendar_enabled", enabled).apply()
+        sp.edit().putString("selected_siren", clean).apply()
+        return true
+    }
+
+    fun getSelectedSiren(ctx: Context): String {
+        val sp = ctx.getSharedPreferences(SEC_PREFS, Context.MODE_PRIVATE)
+        val raw = sp.getString("selected_siren", "classic") ?: "classic"
+        return if (raw in VALID_SIRENS) raw else "classic"
+    }
+
+    fun resolveSirenAssetPath(ctx: Context, sirenId: String? = null): String {
+        val id = if (sirenId != null && sirenId in VALID_SIRENS) sirenId else getSelectedSiren(ctx)
+        return "flutter_assets/assets/sirens/siren_$id.wav"
+    }
+
+    // Безопасное переключение между 3 alias: MainAlias, CalendarAlias, CalculatorAlias (всегда ровно 1 иконка!)
+    fun setDisguiseMode(ctx: Context, mode: String): Boolean {
+        val clean = when (mode) {
+            "calendar" -> "calendar"
+            "calculator" -> "calculator"
+            else -> "none"
+        }
+        val sp = ctx.getSharedPreferences(SEC_PREFS, Context.MODE_PRIVATE)
+        sp.edit()
+            .putString("disguise_mode", clean)
+            .putBoolean("stealth_calendar_enabled", clean == "calendar")
+            .apply()
         return try {
             val pm = ctx.packageManager
             val mainAlias = ComponentName(ctx, "${ctx.packageName}.MainAlias")
             val calAlias = ComponentName(ctx, "${ctx.packageName}.CalendarAlias")
-            if (enabled) {
-                pm.setComponentEnabledSetting(
-                    calAlias,
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                    PackageManager.DONT_KILL_APP
-                )
-                pm.setComponentEnabledSetting(
-                    mainAlias,
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP
-                )
-            } else {
-                pm.setComponentEnabledSetting(
-                    mainAlias,
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                    PackageManager.DONT_KILL_APP
-                )
-                pm.setComponentEnabledSetting(
-                    calAlias,
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP
-                )
+            val calcAlias = ComponentName(ctx, "${ctx.packageName}.CalculatorAlias")
+
+            val target = when (clean) {
+                "calendar" -> calAlias
+                "calculator" -> calcAlias
+                else -> mainAlias
+            }
+            pm.setComponentEnabledSetting(
+                target,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP
+            )
+            for (other in listOf(mainAlias, calAlias, calcAlias)) {
+                if (other != target) {
+                    pm.setComponentEnabledSetting(
+                        other,
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        PackageManager.DONT_KILL_APP
+                    )
+                }
             }
             true
         } catch (e: Exception) {
-            logError("setStealthCalendarMode error: ${e.message}")
+            logError("setDisguiseMode error: ${e.message}")
             false
         }
+    }
+
+    fun setStealthCalendarMode(ctx: Context, enabled: Boolean): Boolean {
+        return setDisguiseMode(ctx, if (enabled) "calendar" else "none")
     }
 
     // МОДУЛЬ 8: Счётчик попыток с cooldown (чтобы дребезг кабеля не запускал Panic мгновенно)
@@ -1616,7 +1666,7 @@ object PulseEngine {
         iconCache.get(pkg)?.let { return it }
         return try {
             val d: Drawable = ctx.packageManager.getApplicationIcon(pkg)
-            val size = 64
+            val size = 48
             val bmp = if (d is BitmapDrawable && d.bitmap != null) {
                 Bitmap.createScaledBitmap(d.bitmap, size, size, true)
             } else {
@@ -2612,8 +2662,13 @@ class PanicService : Service() {
 
     private fun startLoopingSiren() {
         if (player?.isPlaying == true) return
+        val path = PulseEngine.resolveSirenAssetPath(applicationContext)
         try {
-            val afd = assets.openFd("flutter_assets/assets/alarm_siren.wav")
+            val afd = try {
+                assets.openFd(path)
+            } catch (_: Exception) {
+                assets.openFd("flutter_assets/assets/alarm_siren.wav")
+            }
             player = MediaPlayer().apply {
                 setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                 isLooping = true
@@ -2787,20 +2842,25 @@ object SirenTester {
     private var stopRunnable: Runnable? = null
 
     @Synchronized
-    fun startTest(ctx: Context, durationMs: Long = 5000L): Boolean {
+    fun startTest(ctx: Context, durationMs: Long = 4500L, sirenId: String? = null): Boolean {
         stopTest(ctx)
         return try {
             val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             prevAlarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
             prevMusicVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            val targetMusic = (am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 0.7).toInt().coerceAtLeast(1)
+            val targetMusic = (am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 0.72).toInt().coerceAtLeast(1)
             am.setStreamVolume(AudioManager.STREAM_MUSIC, targetMusic, 0)
 
-            val afd = ctx.assets.openFd("flutter_assets/assets/alarm_siren.wav")
+            val path = PulseEngine.resolveSirenAssetPath(ctx, sirenId)
+            val afd = try {
+                ctx.assets.openFd(path)
+            } catch (_: Exception) {
+                ctx.assets.openFd("flutter_assets/assets/alarm_siren.wav")
+            }
             player = MediaPlayer().apply {
                 setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                 isLooping = true
-                setVolume(0.85f, 0.85f)
+                setVolume(0.88f, 0.88f)
                 prepare()
                 start()
             }
@@ -3561,6 +3621,19 @@ if 'WatchdogReceiver' not in s:
             android:exported="true"
             android:label="Календарь"
             android:icon="@mipmap/ic_calendar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="{pkg}.CalculatorAlias"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="Калькулятор"
+            android:icon="@mipmap/ic_calculator">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
