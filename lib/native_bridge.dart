@@ -5,6 +5,10 @@ import 'models.dart';
 class NativeBridge {
   static const MethodChannel _ch = MethodChannel('sentinelroot/native');
 
+  // Кэш иконок приложений в памяти, чтобы не дёргать платформенный канал при каждом скролле
+  static final Map<String, Uint8List?> _iconMemCache = {};
+  static final Set<String> _iconInFlight = {};
+
   static Future<Map<String, dynamic>> getDashboard({String period = 'day'}) async {
     try {
       final raw = await _ch.invokeMethod<String>('getDashboard', {'period': period});
@@ -13,6 +17,43 @@ class NativeBridge {
       if (decoded is Map) return Map<String, dynamic>.from(decoded);
     } catch (_) {}
     return <String, dynamic>{};
+  }
+
+  static Future<DiagnosticsSnapshot> getDiagnostics() async {
+    try {
+      final raw = await _ch.invokeMethod<String>('getDiagnostics');
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) return DiagnosticsSnapshot.fromMap(decoded);
+      }
+    } catch (_) {}
+    return const DiagnosticsSnapshot();
+  }
+
+  static Uint8List? getCachedIcon(String pkg) => _iconMemCache[pkg];
+
+  static Future<Uint8List?> getAppIcon(String pkg) async {
+    if (pkg.isEmpty) return null;
+    if (_iconMemCache.containsKey(pkg)) return _iconMemCache[pkg];
+    if (_iconInFlight.contains(pkg)) return null;
+    _iconInFlight.add(pkg);
+    try {
+      final b64 = await _ch.invokeMethod<String>('getAppIcon', {'pkg': pkg});
+      if (b64 != null && b64.isNotEmpty) {
+        final bytes = base64Decode(b64);
+        if (_iconMemCache.length > 180) {
+          _iconMemCache.remove(_iconMemCache.keys.first);
+        }
+        _iconMemCache[pkg] = bytes;
+        return bytes;
+      }
+      _iconMemCache[pkg] = null;
+    } catch (_) {
+      _iconMemCache[pkg] = null;
+    } finally {
+      _iconInFlight.remove(pkg);
+    }
+    return null;
   }
 
   static Future<NetSpeedSnapshot> getNetSpeed({String ifaceMode = 'auto'}) async {
@@ -97,12 +138,22 @@ class NativeBridge {
     }
   }
 
-  static Future<bool> triggerTestTelegramAlert() async {
+  static Future<(bool, String)> triggerTestTelegramAlert() async {
     try {
-      return (await _ch.invokeMethod<bool>('triggerTestTelegramAlert')) ?? false;
-    } catch (_) {
-      return false;
+      final raw = await _ch.invokeMethod<dynamic>('triggerTestTelegramAlert');
+      if (raw is String && raw.isNotEmpty) {
+        final m = jsonDecode(raw);
+        if (m is Map) {
+          return (m['ok'] == true, (m['message'] ?? '').toString());
+        }
+      }
+      if (raw is bool) {
+        return (raw, raw ? 'Отправлено' : 'Ошибка отправки');
+      }
+    } catch (e) {
+      return (false, 'Ошибка: $e');
     }
+    return (false, 'Нет ответа от сервиса');
   }
 
   static Future<bool> requestRootAndPermissions() async {
@@ -121,16 +172,37 @@ class NativeBridge {
     }
   }
 
+  static Future<bool> openAlarmSettings() async {
+    try {
+      return (await _ch.invokeMethod<bool>('openAlarmSettings')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> openStorageSettings() async {
+    try {
+      return (await _ch.invokeMethod<bool>('openStorageSettings')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> openDeviceAdminSettings() async {
+    try {
+      return (await _ch.invokeMethod<bool>('openDeviceAdminSettings')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<List<InstalledAppInfo>> listAllInstalledApps() async {
     try {
       final raw = await _ch.invokeMethod<String>('listInstalledApps');
       if (raw == null || raw.isEmpty) return const [];
       final list = jsonDecode(raw);
       if (list is List) {
-        return list
-            .whereType<Map>()
-            .map((e) => InstalledAppInfo.fromMap(e))
-            .toList();
+        return list.whereType<Map>().map((e) => InstalledAppInfo.fromMap(e)).toList();
       }
     } catch (_) {}
     return const [];
@@ -142,10 +214,7 @@ class NativeBridge {
       if (raw == null || raw.isEmpty) return const [];
       final list = jsonDecode(raw);
       if (list is List) {
-        return list
-            .whereType<Map>()
-            .map((e) => FsEntryItem.fromMap(e))
-            .toList();
+        return list.whereType<Map>().map((e) => FsEntryItem.fromMap(e)).toList();
       }
     } catch (_) {}
     return const [];
@@ -232,6 +301,14 @@ class NativeBridge {
     return <String, dynamic>{};
   }
 
+  static Future<bool> clearWipeLogs(String pin) async {
+    try {
+      return (await _ch.invokeMethod<bool>('clearWipeLogs', {'pin': pin})) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<String?> pickSystemFile() async {
     try {
       return await _ch.invokeMethod<String>('pickFilePath');
@@ -245,6 +322,104 @@ class NativeBridge {
       return await _ch.invokeMethod<String>('pickFolderPath');
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<AppGuardConfig> getGuardConfig() async {
+    try {
+      final raw = await _ch.invokeMethod<String>('getGuardConfig');
+      if (raw != null && raw.isNotEmpty) {
+        final m = jsonDecode(raw);
+        if (m is Map) return AppGuardConfig.fromMap(m);
+      }
+    } catch (_) {}
+    return const AppGuardConfig();
+  }
+
+  static Future<bool> saveGuardConfig({
+    required bool enabled,
+    required String defaultMode,
+    required List<GuardedAppItem> protectedApps,
+  }) async {
+    try {
+      final payload = jsonEncode({
+        'enabled': enabled,
+        'defaultMode': defaultMode,
+        'protectedApps': protectedApps.map((e) => e.toJson()).toList(),
+      });
+      return (await _ch.invokeMethod<bool>('saveGuardConfig', payload)) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> pauseAppGuard(int minutes, String pin) async {
+    try {
+      return (await _ch.invokeMethod<bool>('pauseAppGuard', {
+            'minutes': minutes,
+            'pin': pin,
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> resumeAppGuard() async {
+    try {
+      return (await _ch.invokeMethod<bool>('resumeAppGuard')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> restoreHiddenApp(String pkg, String pin) async {
+    try {
+      return (await _ch.invokeMethod<bool>('restoreHiddenApp', {
+            'pkg': pkg,
+            'pin': pin,
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> clearIntrusionLog(String pin) async {
+    try {
+      return (await _ch.invokeMethod<bool>('clearIntrusionLog', {'pin': pin})) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> startTestSiren({int durationMs = 5000}) async {
+    try {
+      return (await _ch.invokeMethod<bool>('startTestSiren', {'durationMs': durationMs})) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> stopTestSiren() async {
+    try {
+      await _ch.invokeMethod<bool>('stopTestSiren');
+    } catch (_) {}
+  }
+
+  static Future<bool> triggerManualPanic({String reason = 'ручная активация тревоги'}) async {
+    try {
+      return (await _ch.invokeMethod<bool>('triggerManualPanic', {'reason': reason})) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String> getCurrentLocationText() async {
+    try {
+      return (await _ch.invokeMethod<String>('getCurrentLocationText')) ?? 'недоступно';
+    } catch (_) {
+      return 'недоступно';
     }
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'app_state.dart';
@@ -7,6 +8,7 @@ import 'pc_access_page.dart';
 import 'power_page.dart';
 import 'theme.dart';
 import 'traffic_page.dart';
+import 'ui_kit.dart';
 import 'usage_page.dart';
 
 Future<void> main() async {
@@ -15,6 +17,7 @@ Future<void> main() async {
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
     systemNavigationBarColor: SColor.bg,
+    systemNavigationBarIconBrightness: Brightness.light,
   ));
   await appState.init();
   runApp(const SentinelRootApp());
@@ -39,40 +42,44 @@ class SentinelRootApp extends StatelessWidget {
         colorScheme: const ColorScheme.dark(
           primary: SColor.cyan,
           onPrimary: SColor.bg,
-          secondary: SColor.emerald,
+          secondary: SColor.violet,
           surface: SColor.panel,
           onSurface: SColor.ink,
         ),
-        snackBarTheme: const SnackBarThemeData(
-          backgroundColor: SColor.card,
-          contentTextStyle: TextStyle(color: SColor.ink, fontFamily: SText.fontFamily),
+        snackBarTheme: SnackBarThemeData(
+          backgroundColor: SColor.cardHigh,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: SColor.borderBright),
+          ),
+          contentTextStyle: const TextStyle(color: SColor.ink, fontFamily: SText.fontFamily),
         ),
       ),
-      // МОДУЛЬ 2: Если включён скрытый режим, первым открывается фейковый Календарь
       home: appState.stealthCalendarMode
           ? const DecoyCalendarPage()
-          : const ObsidianCommandShell(),
+          : const AstralCommandShell(),
     );
   }
 }
 
-class ObsidianCommandShell extends StatefulWidget {
-  const ObsidianCommandShell({super.key});
+class AstralCommandShell extends StatefulWidget {
+  const AstralCommandShell({super.key});
 
   @override
-  State<ObsidianCommandShell> createState() => _ObsidianCommandShellState();
+  State<AstralCommandShell> createState() => _AstralCommandShellState();
 }
 
-class _ObsidianCommandShellState extends State<ObsidianCommandShell>
+class _AstralCommandShellState extends State<AstralCommandShell>
     with WidgetsBindingObserver {
   int _tab = 0;
 
   static const _tabs = [
-    (Icons.donut_large_rounded, 'Аналитика'),
+    (Icons.shield_moon_rounded, 'Обзор'),
     (Icons.radar_rounded, 'Сеть'),
-    (Icons.memory_rounded, 'Ядро и ОЗУ'),
-    (Icons.shield_rounded, 'Часовой'),
-    (Icons.usb_rounded, 'О ПК'),
+    (Icons.memory_rounded, 'Система'),
+    (Icons.hourglass_bottom_rounded, 'Часовой'),
+    (Icons.usb_rounded, 'Защита'),
   ];
 
   @override
@@ -97,181 +104,366 @@ class _ObsidianCommandShellState extends State<ObsidianCommandShell>
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Stack(
-          children: [
-            Column(
-              children: [
-                // Верхний тактический HUD-блок + SpeedBadge (Модуль 10.5) и индикатор USB (Модуль 9)
-                ListenableBuilder(
-                  listenable: appState,
-                  builder: (context, _) {
-                    final p = appState.power;
-                    final usb = appState.usbStatus;
-                    final now = DateTime.now().millisecondsSinceEpoch;
-                    final usbOpen = usb.permitted && usb.expiresAtTs > now;
-                    return Container(
-                      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+  void _openSpeedSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: const BoxDecoration(
+          color: SColor.panel,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+          border: Border(top: BorderSide(color: SColor.borderBright)),
+        ),
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 26),
+        child: SafeArea(
+          top: false,
+          child: ListenableBuilder(
+            listenable: appState,
+            builder: (_, __) => ValueListenableBuilder(
+              valueListenable: appState.speedNotifier,
+              builder: (_, spd, __) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
                       decoration: BoxDecoration(
-                        color: SColor.panel,
-                        border: Border.all(color: SColor.border),
-                        borderRadius: BorderRadius.circular(16),
+                        color: SColor.borderBright,
+                        borderRadius: BorderRadius.circular(99),
                       ),
-                      child: Column(
-                        children: [
-                          Row(
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const SectionHeader(
+                    icon: Icons.speed_rounded,
+                    title: 'Живая скорость сети',
+                    subtitle: 'Выберите, какой канал измерять в верхнем индикаторе',
+                    color: SColor.emerald,
+                  ),
+                  const SizedBox(height: 14),
+                  AstralSegmentedBar<String>(
+                    current: appState.speedIfaceMode,
+                    items: const [
+                      ('auto', 'Авто'),
+                      ('wifi', 'Wi-Fi'),
+                      ('mobile', 'Мобильный'),
+                    ],
+                    onChanged: appState.setSpeedIfaceMode,
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: GlassCard(
+                          padding: const EdgeInsets.all(14),
+                          accentBorder: SColor.emerald.withValues(alpha: 0.45),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                width: 9,
-                                height: 9,
-                                decoration: BoxDecoration(
-                                  color: p.hasRoot ? SColor.emerald : SColor.amber,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        const Text(
-                                          'SENTINEL ROOT',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 13,
-                                            letterSpacing: 0.6,
-                                            color: SColor.ink,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        TacticalBadge(
-                                          p.hasRoot ? 'SU' : 'NO ROOT',
-                                          p.hasRoot ? SColor.emerald : SColor.amber,
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Ядро: ${formatDuration(appState.liveContinuousActiveMs, clockMode: true)} · ОЗУ ${p.ramUsagePct}%',
-                                      style: const TextStyle(
-                                        color: SColor.cyan,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              // МОДУЛЬ 10.5: SpeedBadge с живой скоростью и Sparkline
-                              SpeedBadge(
-                                rxBps: appState.currentSpeed.rxBps,
-                                txBps: appState.currentSpeed.txBps,
-                                rxHistory: appState.rxSpeedHistory,
-                                txHistory: appState.txSpeedHistory,
-                                ifaceLabel: appState.speedIfaceMode,
-                                onTap: appState.cycleSpeedIfaceMode,
+                              const Text('СКАЧИВАНИЕ', style: SText.section),
+                              const SizedBox(height: 4),
+                              Text(
+                                formatSpeed(spd.rxBps),
+                                style: SText.metric.copyWith(color: SColor.emerald),
                               ),
                             ],
                           ),
-                          if (usbOpen) ...[
-                            const SizedBox(height: 6),
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: SColor.emerald.withOpacity(0.14),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '🔓 USB разрешён до ${formatTimestamp(usb.expiresAtTs)}',
-                                style: const TextStyle(
-                                  color: SColor.emerald,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
-                    );
-                  },
-                ),
-                Expanded(
-                  child: IndexedStack(
-                    index: _tab,
-                    children: const [
-                      UsagePage(),
-                      TrafficPage(),
-                      PowerPage(),
-                      AutoWipePage(),
-                      PcAccessPage(),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: GlassCard(
+                          padding: const EdgeInsets.all(14),
+                          accentBorder: SColor.cyan.withValues(alpha: 0.45),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('ОТПРАВКА', style: SText.section),
+                              const SizedBox(height: 4),
+                              Text(
+                                formatSpeed(spd.txBps),
+                                style: SText.metric.copyWith(color: SColor.cyan),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
 
-            // Плавающий нижний командный док (5 вкладок)
-            Positioned(
-              left: 14,
-              right: 14,
-              bottom: 10,
-              child: Container(
-                padding: const EdgeInsets.all(5),
-                decoration: BoxDecoration(
-                  color: SColor.panel.withOpacity(0.97),
-                  border: Border.all(color: SColor.border),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  children: [
-                    for (var i = 0; i < _tabs.length; i++)
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => setState(() => _tab = i),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            padding: const EdgeInsets.symmetric(vertical: 9),
-                            decoration: BoxDecoration(
-                              color: _tab == i ? SColor.cyan : Colors.transparent,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Column(
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: SColor.bg,
+      body: AstralBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  _buildHeader(),
+                  Expanded(
+                    child: IndexedStack(
+                      index: _tab,
+                      children: [
+                        UsagePage(onSwitchTab: (i) => setState(() => _tab = i)),
+                        const TrafficPage(),
+                        const PowerPage(),
+                        const AutoWipePage(),
+                        const PcAccessPage(),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              _buildFloatingDock(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      child: GlassCard(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        radius: 18,
+        child: Column(
+          children: [
+            Row(
+              children: [
+                // Левый блок — бренд + диагностика при нажатии (не перестраивается каждую секунду)
+                Expanded(
+                  child: ListenableBuilder(
+                    listenable: appState,
+                    builder: (_, __) {
+                      final hasRoot = appState.power.hasRoot;
+                      final diagScore = appState.diagnostics.score;
+                      final diagMax = appState.diagnostics.maxScore;
+                      return Row(
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => showDiagnosticsSheet(context),
+                            child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  _tabs[i].$1,
-                                  size: 19,
-                                  color: _tab == i ? SColor.bg : SColor.sub,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  _tabs[i].$2,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: _tab == i ? SColor.bg : SColor.sub,
+                                Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(11),
+                                    gradient: const LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [SColor.cyan, SColor.violet],
+                                    ),
                                   ),
+                                  child: const Icon(
+                                    Icons.shield_rounded,
+                                    color: SColor.bg,
+                                    size: 18,
+                                  ),
+                                ),
+                                const SizedBox(width: 9),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'Sentinel',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                        color: SColor.ink,
+                                        letterSpacing: -0.2,
+                                        height: 1.05,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 6,
+                                          height: 6,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: hasRoot ? SColor.emerald : SColor.amber,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '${hasRoot ? 'SU' : 'Ограничен'} · $diagScore/$diagMax',
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: hasRoot ? SColor.emerald : SColor.amber,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
                           ),
-                        ),
-                      ),
-                  ],
+                          const SizedBox(width: 4),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                            tooltip: 'Как работает приложение',
+                            onPressed: () => showAppGuideSheet(context),
+                            icon: const Icon(
+                              Icons.help_outline_rounded,
+                              color: SColor.sub,
+                              size: 19,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
-              ),
+                // Правый блок — ТОЛЬКО скорость перерисовывается каждую секунду!
+                ValueListenableBuilder(
+                  valueListenable: appState.speedNotifier,
+                  builder: (_, spd, __) => SpeedPill(
+                    rxBps: spd.rxBps,
+                    txBps: spd.txBps,
+                    rxHistory: appState.rxSpeedHistory,
+                    txHistory: appState.txSpeedHistory,
+                    ifaceLabel: appState.speedIfaceMode,
+                    onTap: _openSpeedSheet,
+                  ),
+                ),
+              ],
+            ),
+            ListenableBuilder(
+              listenable: appState,
+              builder: (_, __) {
+                final usb = appState.usbStatus;
+                final now = DateTime.now().millisecondsSinceEpoch;
+                final usbOpen = usb.permitted && usb.expiresAtTs > now;
+                if (!usbOpen) return const SizedBox.shrink();
+                return Container(
+                  margin: const EdgeInsets.only(top: 7),
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: SColor.emerald.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: SColor.emerald.withValues(alpha: 0.35)),
+                  ),
+                  child: Text(
+                    '🔓 Доступ с ПК временно открыт до ${formatTimeShort(usb.expiresAtTs)}',
+                    style: const TextStyle(
+                      color: SColor.emerald,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                );
+              },
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFloatingDock() {
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+    return Positioned(
+      left: 14,
+      right: 14,
+      bottom: bottomInset > 0 ? bottomInset + 6 : 12,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: SColor.panel.withValues(alpha: 0.86),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: SColor.borderBright.withValues(alpha: 0.65)),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x66000000),
+                  blurRadius: 24,
+                  offset: Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                for (var i = 0; i < _tabs.length; i++)
+                  Expanded(
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _tab = i);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 210),
+                          curve: Curves.easeOutCubic,
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          decoration: BoxDecoration(
+                            gradient: _tab == i
+                                ? const LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [SColor.cyan, SColor.violet],
+                                  )
+                                : null,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _tabs[i].$1,
+                                size: 20,
+                                color: _tab == i ? SColor.bg : SColor.sub,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _tabs[i].$2,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: _tab == i ? SColor.bg : SColor.sub,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

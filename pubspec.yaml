@@ -1,7 +1,7 @@
 name: sentinelroot
-description: "SentinelRoot v6.0 — тактический центр телеметрии, защиты USB, скрытого режима и автоудаления (Root)"
+description: "SentinelRoot v7.0 — центр телеметрии, защиты USB, скрытого режима и автоудаления (Root)"
 publish_to: 'none'
-version: 6.0.0+1
+version: 7.1.0+1
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -10,7 +10,6 @@ dependencies:
   flutter:
     sdk: flutter
   shared_preferences: ^2.3.2
-  flutter_svg: ^2.0.10+1
 
 dev_dependencies:
   flutter_test:

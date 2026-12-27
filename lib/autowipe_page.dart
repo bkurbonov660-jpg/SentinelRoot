@@ -4,6 +4,7 @@ import 'file_explorer_sheet.dart';
 import 'models.dart';
 import 'native_bridge.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 
 class AutoWipePage extends StatefulWidget {
   const AutoWipePage({super.key});
@@ -13,6 +14,8 @@ class AutoWipePage extends StatefulWidget {
 }
 
 class _AutoWipePageState extends State<AutoWipePage> {
+  int _section = 0; // 0: Таймер, 1: Цели, 2: Отчёты и PIN
+
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -22,16 +25,13 @@ class _AutoWipePageState extends State<AutoWipePage> {
     final installed = await NativeBridge.listAllInstalledApps();
     if (!mounted) return;
     String q = '';
-    String filterTab = 'all';
+    String filterTab = 'user';
     String actionMode = 'delete';
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: SColor.panel,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+      backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) {
           final list = installed.where((a) {
@@ -44,179 +44,167 @@ class _AutoWipePageState extends State<AutoWipePage> {
           }).toList()
             ..sort((a, b) => a.appName.toLowerCase().compareTo(b.appName.toLowerCase()));
 
-          return SafeArea(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                  16, 14, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(ctx).size.height * 0.85),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.apps_rounded, color: SColor.crimson, size: 20),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Выбор приложений (${list.length})',
-                            style: SText.title,
+          return Container(
+            decoration: const BoxDecoration(
+              color: SColor.panel,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+              border: Border(top: BorderSide(color: SColor.borderBright)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  14,
+                  16,
+                  MediaQuery.of(ctx).viewInsets.bottom + 14,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: SColor.borderBright,
+                            borderRadius: BorderRadius.circular(99),
                           ),
                         ),
-                        IconButton(
+                      ),
+                      const SizedBox(height: 12),
+                      SectionHeader(
+                        icon: Icons.apps_rounded,
+                        title: 'Выбор приложений (${list.length})',
+                        subtitle: 'Отметьте, что удалить или заморозить по таймеру',
+                        color: SColor.crimson,
+                        trailing: IconButton(
                           onPressed: () => Navigator.of(ctx).pop(),
                           icon: const Icon(Icons.close_rounded, color: SColor.sub),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
+                      ),
+                      const SizedBox(height: 10),
+                      AstralSegmentedBar<String>(
+                        current: filterTab,
+                        items: [
+                          ('user', 'Личные'),
+                          ('system', 'Системные'),
+                          ('all', 'Все (${installed.length})'),
+                        ],
+                        onChanged: (v) => setS(() => filterTab = v),
+                      ),
+                      const SizedBox(height: 8),
+                      // Wrap вместо Row — исключает overflow на узких экранах!
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
+                          const Text('Действие:', style: TextStyle(color: SColor.sub, fontSize: 12)),
                           ChoiceChip(
-                            label: Text('Все (${installed.length})'),
-                            selected: filterTab == 'all',
-                            selectedColor: SColor.cyan,
+                            label: const Text('Удалить'),
+                            selected: actionMode == 'delete',
+                            selectedColor: SColor.crimson,
+                            backgroundColor: SColor.card,
                             labelStyle: TextStyle(
-                              color: filterTab == 'all' ? SColor.bg : SColor.ink,
+                              color: actionMode == 'delete' ? SColor.bg : SColor.ink,
                               fontWeight: FontWeight.w700,
-                              fontSize: 12,
+                              fontSize: 11.5,
                             ),
-                            onSelected: (_) => setS(() => filterTab = 'all'),
+                            onSelected: (_) => setS(() => actionMode = 'delete'),
                           ),
-                          const SizedBox(width: 6),
                           ChoiceChip(
-                            label: const Text('Пользовательские'),
-                            selected: filterTab == 'user',
-                            selectedColor: SColor.cyan,
+                            label: const Text('Заморозить'),
+                            selected: actionMode == 'freeze',
+                            selectedColor: SColor.emerald,
+                            backgroundColor: SColor.card,
                             labelStyle: TextStyle(
-                              color: filterTab == 'user' ? SColor.bg : SColor.ink,
+                              color: actionMode == 'freeze' ? SColor.bg : SColor.ink,
                               fontWeight: FontWeight.w700,
-                              fontSize: 12,
+                              fontSize: 11.5,
                             ),
-                            onSelected: (_) => setS(() => filterTab = 'user'),
-                          ),
-                          const SizedBox(width: 6),
-                          ChoiceChip(
-                            label: const Text('Системные'),
-                            selected: filterTab == 'system',
-                            selectedColor: SColor.cyan,
-                            labelStyle: TextStyle(
-                              color: filterTab == 'system' ? SColor.bg : SColor.ink,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                            ),
-                            onSelected: (_) => setS(() => filterTab = 'system'),
+                            onSelected: (_) => setS(() => actionMode = 'freeze'),
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        const Text('Режим:', style: TextStyle(color: SColor.sub, fontSize: 12)),
-                        const SizedBox(width: 8),
-                        ChoiceChip(
-                          label: const Text('Удалить (pm uninstall)'),
-                          selected: actionMode == 'delete',
-                          selectedColor: SColor.crimson,
-                          labelStyle: TextStyle(
-                            color: actionMode == 'delete' ? SColor.ink : SColor.sub,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 11.5,
+                      const SizedBox(height: 8),
+                      TextField(
+                        onChanged: (v) => setS(() => q = v),
+                        style: const TextStyle(color: SColor.ink),
+                        decoration: InputDecoration(
+                          hintText: 'Поиск по названию или пакету…',
+                          hintStyle: const TextStyle(color: SColor.dim, fontSize: 12.5),
+                          prefixIcon: const Icon(Icons.search_rounded, color: SColor.sub),
+                          filled: true,
+                          fillColor: SColor.card,
+                          contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
                           ),
-                          onSelected: (_) => setS(() => actionMode = 'delete'),
-                        ),
-                        const SizedBox(width: 6),
-                        ChoiceChip(
-                          label: const Text('Заморозить (pm hide)'),
-                          selected: actionMode == 'freeze',
-                          selectedColor: SColor.emerald,
-                          labelStyle: TextStyle(
-                            color: actionMode == 'freeze' ? SColor.bg : SColor.sub,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 11.5,
-                          ),
-                          onSelected: (_) => setS(() => actionMode = 'freeze'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      onChanged: (v) => setS(() => q = v),
-                      style: const TextStyle(color: SColor.ink),
-                      decoration: InputDecoration(
-                        hintText: 'Поиск по названию или пакету…',
-                        hintStyle: const TextStyle(color: SColor.sub, fontSize: 12.5),
-                        prefixIcon: const Icon(Icons.search_rounded, color: SColor.sub),
-                        filled: true,
-                        fillColor: SColor.card,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Flexible(
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: list.length,
-                        itemBuilder: (_, i) {
-                          final a = list[i];
-                          final already = appState.wipeTargets.any(
-                              (x) => x.kind == 'app' && x.target == a.packageName);
-                          return ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(
-                              a.isSystem ? Icons.settings_suggest_rounded : Icons.android_rounded,
-                              color: a.isSystem ? SColor.sub : SColor.cyan,
-                            ),
-                            title: Text(
-                              a.appName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
-                            ),
-                            subtitle: Text(
-                              a.packageName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: SColor.sub, fontSize: 11),
-                            ),
-                            trailing: IconButton(
-                              onPressed: () {
-                                if (already) {
-                                  appState.removeWipeTarget('app:${a.packageName}');
-                                } else {
-                                  appState.addWipeTarget(
-                                    WipeTargetItem(
-                                      id: 'app:${a.packageName}',
-                                      kind: 'app',
-                                      mode: actionMode,
-                                      label: a.appName,
-                                      target: a.packageName,
-                                    ),
-                                  );
-                                }
-                                setS(() {});
-                              },
-                              icon: Icon(
-                                already
-                                    ? Icons.check_circle_rounded
-                                    : Icons.add_circle_outline_rounded,
-                                color: already ? SColor.emerald : SColor.crimson,
+                      const SizedBox(height: 8),
+                      Flexible(
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: list.length,
+                          itemBuilder: (_, i) {
+                            final a = list[i];
+                            final already = appState.wipeTargets
+                                .any((x) => x.kind == 'app' && x.target == a.packageName);
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: AppIconBadge(
+                                packageName: a.packageName,
+                                appName: a.appName,
+                                size: 36,
                               ),
-                            ),
-                          );
-                        },
+                              title: Text(
+                                a.appName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                              ),
+                              subtitle: Text(
+                                a.packageName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: SColor.dim, fontSize: 11),
+                              ),
+                              trailing: IconButton(
+                                onPressed: () {
+                                  if (already) {
+                                    appState.removeWipeTarget('app:${a.packageName}');
+                                  } else {
+                                    appState.addWipeTarget(
+                                      WipeTargetItem(
+                                        id: 'app:${a.packageName}',
+                                        kind: 'app',
+                                        mode: actionMode,
+                                        label: a.appName,
+                                        target: a.packageName,
+                                      ),
+                                    );
+                                  }
+                                  setS(() {});
+                                },
+                                icon: Icon(
+                                  already
+                                      ? Icons.check_circle_rounded
+                                      : Icons.add_circle_outline_rounded,
+                                  color: already ? SColor.emerald : SColor.crimson,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -230,10 +218,7 @@ class _AutoWipePageState extends State<AutoWipePage> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: SColor.panel,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+      backgroundColor: Colors.transparent,
       builder: (_) => FileExplorerSheet(
         onSelectPath: (path, label, isDir, sizeBytes) {
           appState.addWipeTarget(
@@ -246,290 +231,269 @@ class _AutoWipePageState extends State<AutoWipePage> {
               sizeBytes: sizeBytes,
             ),
           );
-          _snack('Добавлено в протокол: $label');
+          _snack('Добавлено в список целей: $label');
         },
       ),
     );
   }
 
-  // МОДУЛЬ 6.2: Подтверждение полного сброса телефона с вводом слова «СБРОС»
   Future<void> _confirmFactoryResetToggle(bool enable) async {
     if (!enable) {
       await appState.setTargetCategoryFlags(factoryResetFlag: false);
       return;
     }
     final ctl = TextEditingController();
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: SColor.panel,
-        title: const Text('⚠️ Полный сброс телефона', style: SText.title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '⚠️ Это сотрёт ВСЁ: фото, контакты, SMS, все приложения и разделы данных.\n\nЧтобы включить эту цель, введите слово СБРОС заглавными буквами:',
-              style: TextStyle(color: SColor.crimson, fontSize: 12.5, height: 1.35),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctl,
-              textCapitalization: TextCapitalization.characters,
-              style: const TextStyle(color: SColor.ink, fontWeight: FontWeight.w800),
-              decoration: InputDecoration(
-                hintText: 'СБРОС',
-                filled: true,
-                fillColor: SColor.card,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Отмена'),
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: SColor.panel,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: const BorderSide(color: SColor.crimson),
           ),
-          FilledButton(
-            onPressed: () async {
-              if (ctl.text.trim() == 'СБРОС') {
-                Navigator.of(ctx).pop();
-                await appState.setTargetCategoryFlags(factoryResetFlag: true);
-                _snack('Полный сброс телефона включён в цели Часового');
-              } else {
-                _snack('Введите точную фразу: СБРОС');
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: SColor.crimson, foregroundColor: SColor.ink),
-            child: const Text('Подтвердить СБРОС'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // МОДУЛЬ 4: Отмена 25-минутного самоуничтожения по PIN 9058
-  Future<void> _showCancelSelfDestructDialog() async {
-    final ctl = TextEditingController();
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: SColor.panel,
-        title: const Text('Отмена самоуничтожения', style: SText.title),
-        content: TextField(
-          controller: ctl,
-          keyboardType: TextInputType.number,
-          obscureText: true,
-          style: const TextStyle(color: SColor.ink, fontSize: 18, letterSpacing: 4),
-          decoration: InputDecoration(
-            hintText: 'PIN владельца (9058)',
-            filled: true,
-            fillColor: SColor.card,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Закрыть'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final pin = ctl.text.trim();
-              Navigator.of(ctx).pop();
-              final ok = await NativeBridge.cancelSelfDestruct(pin);
-              await appState.refreshData(silent: true);
-              _snack(ok ? 'Самоуничтожение отменено!' : 'Неверный PIN владельца');
-            },
-            style: FilledButton.styleFrom(backgroundColor: SColor.emerald, foregroundColor: SColor.bg),
-            child: const Text('Отменить таймер'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _showPinVerifyModal() async {
-    final ctl = TextEditingController();
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: SColor.panel,
-        title: const Text('Код доступа владельца (9058)', style: SText.title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Ввод PIN владельца (по умолчанию 9058) сбрасывает таймер и счётчик тревоги.\nВвод Duress PIN мгновенно запускает очистку.',
-              style: TextStyle(color: SColor.sub, fontSize: 12.5, height: 1.35),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctl,
-              keyboardType: TextInputType.number,
-              obscureText: true,
-              style: const TextStyle(color: SColor.ink, fontSize: 18, letterSpacing: 4),
-              decoration: InputDecoration(
-                hintText: '••••',
-                filled: true,
-                fillColor: SColor.card,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final text = ctl.text.trim();
-              Navigator.of(ctx).pop();
-              final res = await appState.verifyPinCentralized(text);
-              if (res == 'DURESS') {
-                _snack('Сработал Duress PIN: цели удалены');
-              } else if (res == 'OWNER') {
-                _snack('Таймер подтверждён на ${appState.wipeIntervalHours} ч.');
-              } else {
-                _snack('Неверный PIN');
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: SColor.emerald, foregroundColor: SColor.bg),
-            child: const Text('Проверить'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _showTelegramAndPinConfigModal() async {
-    final ownerCtl = TextEditingController(text: appState.ownerPin);
-    final duressCtl = TextEditingController(text: appState.duressPin);
-    final pcCtl = TextEditingController(text: appState.pcAccessPin);
-    final chatCtl = TextEditingController(text: appState.telegramChatId);
-    final tokenCtl = TextEditingController(text: appState.telegramBotToken);
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: SColor.panel,
-        title: const Text('Настройки PIN (PBKDF2) и Telegram', style: SText.title),
-        content: SingleChildScrollView(
-          child: Column(
+          title: const Text('Полный сброс устройства', style: SText.title),
+          content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextField(
-                controller: ownerCtl,
-                decoration: const InputDecoration(labelText: 'PIN владельца (по умолч. 9058)'),
+              const Text(
+                'При срабатывании таймера будут стёрты ВСЕ данные: фото, контакты, сообщения и приложения.\n\nВведите слово СБРОС для подтверждения:',
+                style: TextStyle(color: SColor.crimson, fontSize: 12.5, height: 1.38),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 12),
               TextField(
-                controller: duressCtl,
-                decoration: const InputDecoration(labelText: 'Duress PIN принуждения (9999)'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: pcCtl,
-                decoration: const InputDecoration(labelText: 'PC-Access-PIN для USB (9058)'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: chatCtl,
-                decoration: const InputDecoration(labelText: 'Telegram Chat ID (8271593233)'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: tokenCtl,
-                decoration: const InputDecoration(labelText: 'Telegram Bot Token (необязательно)'),
+                controller: ctl,
+                textCapitalization: TextCapitalization.characters,
+                style: const TextStyle(color: SColor.ink, fontWeight: FontWeight.w800),
+                decoration: InputDecoration(
+                  hintText: 'СБРОС',
+                  filled: true,
+                  fillColor: SColor.card,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
               ),
             ],
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (ctl.text.trim() == 'СБРОС') {
+                  Navigator.of(ctx).pop();
+                  await appState.setTargetCategoryFlags(factoryResetFlag: true);
+                  _snack('Полный сброс добавлен в цели Часового');
+                } else {
+                  _snack('Нужно ввести точную фразу: СБРОС');
+                }
+              },
+              style: FilledButton.styleFrom(backgroundColor: SColor.crimson, foregroundColor: SColor.bg),
+              child: const Text('Включить'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              await appState.updateSecurityPins(
-                owner: ownerCtl.text,
-                duress: duressCtl.text,
-                pcPin: pcCtl.text,
-                tgChat: chatCtl.text,
-                tgToken: tokenCtl.text,
-              );
-              _snack('PBKDF2-хеши PIN и параметры Telegram сохранены');
-            },
-            style: FilledButton.styleFrom(backgroundColor: SColor.cyan, foregroundColor: SColor.bg),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
+      );
+    } finally {
+      ctl.dispose();
+    }
+  }
+
+  Future<void> _verifyPinFlow() async {
+    final pin = await showPinNumpadModal(
+      context,
+      title: 'Проверка PIN владельца',
+      subtitle: 'Сбрасывает таймер Часового и счётчик тревоги',
+      accent: SColor.emerald,
     );
+    if (pin == null) return;
+    final res = await appState.verifyPinCentralized(pin);
+    if (res == 'DURESS') {
+      _snack('Принято');
+    } else if (res == 'OWNER') {
+      _snack('Подтверждено! Таймер сброшен на ${appState.wipeIntervalHours} ч.');
+    } else {
+      _snack('Неверный PIN');
+    }
+  }
+
+  Future<void> _cancelSelfDestructFlow() async {
+    final pin = await showPinNumpadModal(
+      context,
+      title: 'Отмена самоуничтожения',
+      subtitle: 'Введите PIN владельца, чтобы остановить таймер',
+      accent: SColor.crimson,
+    );
+    if (pin == null) return;
+    final ok = await NativeBridge.cancelSelfDestruct(pin);
+    await appState.refreshData(silent: true);
+    _snack(ok ? 'Самоуничтожение отменено' : 'Неверный PIN владельца');
+  }
+
+  Future<void> _clearLogsFlow() async {
+    final pin = await showPinNumpadModal(
+      context,
+      title: 'Очистка журнала',
+      subtitle: 'Требуется PIN владельца',
+      accent: SColor.amber,
+    );
+    if (pin == null) return;
+    final ok = await appState.clearWipeLogs(pin);
+    _snack(ok ? 'Журнал очищен' : 'Неверный PIN владельца');
+  }
+
+  Future<void> _showTelegramAndPinConfigModal() async {
+    final ownerCtl = TextEditingController();
+    final duressCtl = TextEditingController();
+    final pcCtl = TextEditingController();
+    final chatCtl = TextEditingController(text: appState.telegramChatId);
+    final tokenCtl = TextEditingController();
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: SColor.panel,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: const BorderSide(color: SColor.borderBright),
+          ),
+          title: const Text('PIN-коды и Telegram', style: SText.title),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Оставьте поля PIN пустыми, если не хотите их менять. Все коды хранятся только как PBKDF2-хеши.',
+                  style: TextStyle(color: SColor.sub, fontSize: 11.5, height: 1.35),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ownerCtl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Новый PIN владельца (мин. 4 цифры)'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: duressCtl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Новый Duress PIN (принуждение)'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: pcCtl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Новый PC-Access-PIN (для USB)'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: chatCtl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Telegram Chat ID'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: tokenCtl,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: appState.telegramConfigured
+                        ? 'Новый Bot Token (уже задан)'
+                        : 'Telegram Bot Token (от @BotFather)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await appState.updateSecuritySettings(
+                  newOwnerPin: ownerCtl.text,
+                  newDuressPin: duressCtl.text,
+                  newPcPin: pcCtl.text,
+                  tgChat: chatCtl.text,
+                  newTgToken: tokenCtl.text,
+                );
+                _snack('Настройки безопасности сохранены (PBKDF2)');
+              },
+              style: FilledButton.styleFrom(backgroundColor: SColor.cyan, foregroundColor: SColor.bg),
+              child: const Text('Сохранить'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      ownerCtl.dispose();
+      duressCtl.dispose();
+      pcCtl.dispose();
+      chatCtl.dispose();
+      tokenCtl.dispose();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    const intervals = <int>[1, 6, 12, 24, 48, 72];
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) {
-        final remMs = appState.remainingUntilWipeMs;
-        final pct = appState.wipeCountdownProgress;
         final sdTs = appState.usbStatus.selfDestructAtTs;
         final nowMs = DateTime.now().millisecondsSinceEpoch;
         final sdActive = sdTs > nowMs;
-        final appTargets = appState.wipeTargets.where((t) => t.kind == 'app').toList();
-        final fileTargets = appState.wipeTargets.where((t) => t.kind == 'file').toList();
 
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 105),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 108),
           children: [
-            // МОДУЛЬ 4 и 6.4: Блок «САМОУНИЧТОЖЕНИЕ» (если активен маркер)
             if (sdActive)
-              Container(
+              GlassCard(
                 margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: SColor.crimson.withOpacity(0.16),
-                  border: Border.all(color: SColor.crimson, width: 1.5),
-                  borderRadius: BorderRadius.circular(18),
-                ),
+                accentBorder: SColor.crimson,
+                glow: true,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.warning_rounded, color: SColor.crimson, size: 22),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '⚠️ Самоуничтожение запланировано на ${formatTimestamp(sdTs)} (осталось ${formatDuration(sdTs - nowMs, clockMode: true)})',
-                            style: const TextStyle(
-                              color: SColor.ink,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13.5,
+                    ValueListenableBuilder<int>(
+                      valueListenable: appState.clockTickNotifier,
+                      builder: (_, nowTick, __) {
+                        final left = (sdTs - nowTick).clamp(0, 86400 * 1000);
+                        return Row(
+                          children: [
+                            const Icon(Icons.warning_rounded, color: SColor.crimson, size: 22),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Самоуничтожение через ${formatDuration(left, clockMode: true)}',
+                                style: const TextStyle(
+                                  color: SColor.ink,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                      ],
+                          ],
+                        );
+                      },
                     ),
                     const SizedBox(height: 10),
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton.icon(
-                        onPressed: _showCancelSelfDestructDialog,
+                        onPressed: _cancelSelfDestructFlow,
                         icon: const Icon(Icons.shield_rounded, size: 18),
-                        label: const Text('Отменить самоуничтожение (PIN 9058)'),
+                        label: const Text('Отменить по PIN владельца'),
                         style: FilledButton.styleFrom(
                           backgroundColor: SColor.crimson,
-                          foregroundColor: SColor.ink,
+                          foregroundColor: SColor.bg,
                         ),
                       ),
                     ),
@@ -537,24 +501,50 @@ class _AutoWipePageState extends State<AutoWipePage> {
                 ),
               ),
 
-            // МОДУЛЬ 6.4: Блок «ТАЙМЕР»
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: SColor.panel,
-                border: Border.all(
-                  color: appState.wipeEnabled ? SColor.crimson : SColor.border,
-                ),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Column(
-                children: [
-                  Row(
+            // Чистое разделение на 3 подвкладки вместо гигантской простыни!
+            AstralSegmentedBar<int>(
+              current: _section,
+              activeColor: SColor.violet,
+              items: const [
+                (0, 'Таймер'),
+                (1, 'Цели'),
+                (2, 'Отчёты и PIN'),
+              ],
+              onChanged: (v) => setState(() => _section = v),
+            ),
+            const SizedBox(height: 12),
+
+            if (_section == 0) _buildTimerTab(),
+            if (_section == 1) _buildTargetsTab(),
+            if (_section == 2) _buildReportsTab(),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildTimerTab() {
+    const intervals = <int>[1, 6, 12, 24, 48, 72];
+    return Column(
+      children: [
+        GlassCard(
+          accentBorder: appState.wipeEnabled
+              ? SColor.crimson.withValues(alpha: 0.7)
+              : SColor.border,
+          glow: appState.wipeEnabled,
+          child: Column(
+            children: [
+              ValueListenableBuilder<int>(
+                valueListenable: appState.clockTickNotifier,
+                builder: (_, __, ___) {
+                  final remMs = appState.remainingUntilWipeMs;
+                  final pct = appState.wipeCountdownProgress;
+                  return Row(
                     children: [
-                      TelemetryRingGauge(
+                      AstralRingGauge(
                         segments: [
-                          (pct, appState.wipeEnabled ? SColor.emerald : SColor.sub),
-                          ((1.0 - pct).clamp(0.0, 1.0), SColor.crimson.withOpacity(0.35)),
+                          (pct, appState.wipeEnabled ? SColor.emerald : SColor.dim),
+                          ((1.0 - pct).clamp(0.0, 1.0), SColor.crimson.withValues(alpha: 0.32)),
                         ],
                         centerTitle: appState.wipeEnabled
                             ? formatDuration(remMs, clockMode: true)
@@ -562,7 +552,7 @@ class _AutoWipePageState extends State<AutoWipePage> {
                         centerSubtitle: 'ДО ОЧИСТКИ',
                         size: 132,
                       ),
-                      const SizedBox(width: 16),
+                      const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -570,15 +560,16 @@ class _AutoWipePageState extends State<AutoWipePage> {
                             Row(
                               children: [
                                 const Expanded(
-                                  child: Text('ТАЙМЕР ЧАСОВОГО', style: SText.section),
+                                  child: Text('Таймер Часового', style: SText.title),
                                 ),
                                 Switch(
                                   value: appState.wipeEnabled,
-                                  activeColor: SColor.crimson,
+                                  activeThumbColor: SColor.crimson,
                                   onChanged: (v) async {
                                     final ok = await appState.setWipeEnabled(v);
                                     if (!ok) {
-                                      _snack('Выберите хотя бы одну цель (приложение, папку или сброс)');
+                                      _snack('Сначала выберите хотя бы одну цель во вкладке «Цели»');
+                                      setState(() => _section = 1);
                                     }
                                   },
                                 ),
@@ -586,382 +577,420 @@ class _AutoWipePageState extends State<AutoWipePage> {
                             ),
                             Text(
                               appState.wipeEnabled
-                                  ? 'Активен · Интервал ${appState.wipeIntervalHours} ч.'
-                                  : 'Отключён · Выберите цели ниже',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
-                                color: SColor.ink,
-                              ),
+                                  ? 'Если не подтвердить присутствие — сработает автоочистка.'
+                                  : 'Выключен. Настройте цели и активируйте переключатель.',
+                              style: const TextStyle(color: SColor.sub, fontSize: 11.8, height: 1.32),
                             ),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 6),
                             Text(
-                              'Отметка: ${formatTimestamp(appState.lastOwnerConfirmTs)}',
-                              style: const TextStyle(color: SColor.sub, fontSize: 11),
+                              'Последняя отметка: ${formatTimeShort(appState.lastOwnerConfirmTs)}',
+                              style: const TextStyle(color: SColor.dim, fontSize: 11),
                             ),
                           ],
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: () async {
-                            await appState.confirmOwnerPresent();
-                            _snack('Таймер сброшен на ${appState.wipeIntervalHours} ч.');
-                          },
-                          icon: const Icon(Icons.verified_user_rounded, size: 18),
-                          label: const Text(
-                            'Я владелец (Сбросить таймер)',
-                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-                          ),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: SColor.emerald,
-                            foregroundColor: SColor.bg,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: _showPinVerifyModal,
-                        icon: const Icon(Icons.dialpad_rounded, size: 16, color: SColor.crimson),
-                        label: const Text('PIN', style: TextStyle(color: SColor.ink, fontWeight: FontWeight.w700)),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: SColor.border),
-                          backgroundColor: SColor.card,
-                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                  );
+                },
               ),
-            ),
-            const SizedBox(height: 12),
-
-            // МОДУЛЬ 6.1 и 6.4: Блок «ВРЕМЯ СРАБАТЫВАНИЯ»
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: SColor.panel,
-                border: Border.all(color: SColor.border),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('ВРЕМЯ СРАБАТЫВАНИЯ И ИНТЕРВАЛ', style: SText.section),
-                  const SizedBox(height: 10),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final h in intervals)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              label: Text(h == 24 ? '24 ч (Сутки)' : '$h ч'),
-                              selected: appState.wipeIntervalHours == h,
-                              selectedColor: SColor.cyan,
-                              backgroundColor: SColor.card,
-                              labelStyle: TextStyle(
-                                color: appState.wipeIntervalHours == h ? SColor.bg : SColor.ink,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12,
-                              ),
-                              onSelected: (_) => appState.setWipeIntervalHours(h),
-                            ),
-                          ),
-                      ],
-                    ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _verifyPinFlow,
+                  icon: const Icon(Icons.dialpad_rounded, size: 18),
+                  label: const Text(
+                    'Я владелец — сбросить таймер (PIN)',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                   ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Checkbox(
-                        value: appState.useExactTriggerTime,
-                        activeColor: SColor.cyan,
-                        onChanged: (v) => appState.setExactTriggerTime(enabled: v ?? false),
-                      ),
-                      const Expanded(
-                        child: Text(
-                          'Точное время суток (TimePicker 00:00–23:59)',
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          final picked = await showTimePicker(
-                            context: context,
-                            initialTime: TimeOfDay(
-                              hour: appState.triggerHour,
-                              minute: appState.triggerMinute,
-                            ),
-                          );
-                          if (picked != null) {
-                            await appState.setExactTriggerTime(
-                              enabled: true,
-                              hour: picked.hour,
-                              minute: picked.minute,
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.access_time_rounded, size: 16, color: SColor.cyan),
-                        label: Text(
-                          '${pad2(appState.triggerHour)}:${pad2(appState.triggerMinute)}',
-                          style: SText.mono,
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: SColor.border),
-                          backgroundColor: SColor.card,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // МОДУЛЬ 5 и 6.2: Блок «ЦЕЛИ (чекбоксы)» + Тихий режим (Идея 175)
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: SColor.panel,
-                border: Border.all(color: SColor.border),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('ЧТО УДАЛЯТЬ ПРИ СРАБАТЫВАНИИ (ЦЕЛИ)', style: SText.section),
-                  const SizedBox(height: 6),
-                  // МОДУЛЬ 5: Чекбокс «Тихий режим»
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: appState.silentWipeMode,
-                    activeColor: SColor.emerald,
-                    title: const Text(
-                      'Тихий режим (файлы останутся на месте, но станут нечитаемыми)',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: const Text(
-                      'Перезапись блоками по 64 КБ (SecureRandom) с сохранением размера и даты mtime',
-                      style: TextStyle(fontSize: 11, color: SColor.sub),
-                    ),
-                    onChanged: (v) => appState.setSilentWipeMode(v ?? true),
-                  ),
-                  if (appState.hasLargeSilentTarget)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: SColor.amber.withOpacity(0.12),
-                        border: Border.all(color: SColor.amber),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Text(
-                        '⚠️ Тихий wipe медленнее обычного: среди целей есть файлы >500 МБ, перезапись может занять несколько минут.',
-                        style: TextStyle(color: SColor.amber, fontSize: 11.5),
-                      ),
-                    ),
-                  const Divider(color: SColor.border),
-
-                  // Чекбокс 1: Приложения
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: appState.wipeAppsEnabled,
-                    activeColor: SColor.cyan,
-                    title: Text(
-                      'Удалить выбранные приложения (${appTargets.length})',
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                    ),
-                    onChanged: (v) => appState.setTargetCategoryFlags(appsFlag: v ?? false),
-                  ),
-                  if (appState.wipeAppsEnabled) ...[
-                    for (final t in appTargets)
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.android_rounded, color: SColor.crimson, size: 18),
-                        title: Text(t.label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                        subtitle: Text(t.target, style: const TextStyle(color: SColor.sub, fontSize: 11)),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 18, color: SColor.sub),
-                          onPressed: () => appState.removeWipeTarget(t.id),
-                        ),
-                      ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: _showPickAllAppsSheet,
-                        icon: const Icon(Icons.add_circle_outline_rounded, size: 16, color: SColor.cyan),
-                        label: const Text('+ Добавить приложение'),
-                      ),
-                    ),
-                  ],
-                  const Divider(color: SColor.border),
-
-                  // Чекбокс 2: Папки и файлы
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: appState.wipeFilesEnabled,
-                    activeColor: SColor.cyan,
-                    title: Text(
-                      'Удалить выбранные папки/файлы (${fileTargets.length})',
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                    ),
-                    onChanged: (v) => appState.setTargetCategoryFlags(filesFlag: v ?? false),
-                  ),
-                  if (appState.wipeFilesEnabled) ...[
-                    for (final t in fileTargets)
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.folder_zip_rounded, color: SColor.cyan, size: 18),
-                        title: Text(t.label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                        subtitle: Text(t.target, style: const TextStyle(color: SColor.sub, fontSize: 11)),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 18, color: SColor.sub),
-                          onPressed: () => appState.removeWipeTarget(t.id),
-                        ),
-                      ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: _openFileExplorer,
-                        icon: const Icon(Icons.create_new_folder_outlined, size: 16, color: SColor.emerald),
-                        label: const Text('+ Добавить папку / файл'),
-                      ),
-                    ),
-                  ],
-                  const Divider(color: SColor.border),
-
-                  // Чекбокс 3: Полный сброс телефона (Factory Reset)
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: appState.factoryResetEnabled,
-                    activeColor: SColor.crimson,
-                    title: const Text(
-                      'Полный сброс телефона (factory reset)',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: SColor.crimson),
-                    ),
-                    subtitle: const Text(
-                      '⚠️ Это сотрёт ВСЁ: фото, контакты, SMS, все приложения',
-                      style: TextStyle(fontSize: 11.5, color: SColor.amber),
-                    ),
-                    onChanged: (v) => _confirmFactoryResetToggle(v ?? false),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        await appState.triggerWipeNow();
-                        _snack('Протокол очистки выполнен');
-                      },
-                      icon: const Icon(Icons.local_fire_department_rounded, color: SColor.crimson, size: 18),
-                      label: const Text(
-                        'Выполнить очистку выбранных целей немедленно',
-                        style: TextStyle(color: SColor.crimson, fontWeight: FontWeight.w700, fontSize: 12.5),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: SColor.crimson),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // МОДУЛЬ 1 и 6.3, 6.4: Блок «ОТЧЁТЫ»
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: SColor.panel,
-                border: Border.all(color: SColor.border),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.send_rounded, color: SColor.cyan, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Отчёты отправляются на @Ghtrdhy',
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                        ),
-                        Text(
-                          'Автоматически за 5 мин до дедлайна и после очистки · Chat ID: ${appState.telegramChatId}',
-                          style: const TextStyle(color: SColor.sub, fontSize: 11.5),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: _showTelegramAndPinConfigModal,
-                    icon: const Icon(Icons.tune_rounded, color: SColor.cyan),
-                    tooltip: 'Настройки PIN и Telegram',
-                  ),
-                  IconButton(
-                    onPressed: () async {
-                      final ok = await NativeBridge.triggerTestTelegramAlert();
-                      _snack(ok ? 'Тестовый отчёт отправлен в Telegram' : 'Не удалось отправить (проверьте сеть/токен)');
-                    },
-                    icon: const Icon(Icons.notifications_active_outlined, color: SColor.emerald),
-                    tooltip: 'Проверить отправку в Telegram',
-                  ),
-                ],
-              ),
-            ),
-
-            // МОДУЛЬ 6.4: Блок «ЖУРНАЛ»
-            if (appState.wipeLogs.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              const Text('ЖУРНАЛ ВЫПОЛНЕННЫХ ОПЕРАЦИЙ', style: SText.section),
-              const SizedBox(height: 8),
-              for (final log in appState.wipeLogs)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: SColor.panel,
-                    border: Border.all(color: SColor.border),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        log.ok ? Icons.check_circle_rounded : Icons.error_outline_rounded,
-                        color: log.ok ? SColor.emerald : SColor.crimson,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '${log.target}\n${formatTimestamp(log.ts)} · ${log.details}',
-                          style: const TextStyle(color: SColor.sub, fontSize: 11.5, height: 1.35),
-                        ),
-                      ),
-                    ],
+                  style: FilledButton.styleFrom(
+                    backgroundColor: SColor.emerald,
+                    foregroundColor: SColor.bg,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
+              ),
             ],
-          ],
-        );
-      },
+          ),
+        ),
+        const SizedBox(height: 12),
+        GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SectionHeader(
+                icon: Icons.schedule_rounded,
+                title: 'Интервал и расписание',
+                subtitle: 'Как часто нужно подтверждать, что телефон у вас',
+                color: SColor.cyan,
+              ),
+              const SizedBox(height: 12),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final h in intervals)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(h == 24 ? '24 ч' : '$h ч'),
+                          selected: appState.wipeIntervalHours == h,
+                          selectedColor: SColor.cyan,
+                          backgroundColor: SColor.card,
+                          labelStyle: TextStyle(
+                            color: appState.wipeIntervalHours == h ? SColor.bg : SColor.ink,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                          onSelected: (_) => appState.setWipeIntervalHours(h),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Checkbox(
+                    value: appState.useExactTriggerTime,
+                    activeColor: SColor.cyan,
+                    onChanged: (v) => appState.setExactTriggerTime(enabled: v ?? false),
+                  ),
+                  const Expanded(
+                    child: Text(
+                      'Точное время суток',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: SColor.ink),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await showTimePicker(
+                        context: context,
+                        initialTime: TimeOfDay(
+                          hour: appState.triggerHour,
+                          minute: appState.triggerMinute,
+                        ),
+                      );
+                      if (picked != null) {
+                        await appState.setExactTriggerTime(
+                          enabled: true,
+                          hour: picked.hour,
+                          minute: picked.minute,
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.access_time_rounded, size: 16, color: SColor.cyan),
+                    label: Text(
+                      '${pad2(appState.triggerHour)}:${pad2(appState.triggerMinute)}',
+                      style: SText.mono,
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: SColor.borderBright),
+                      backgroundColor: SColor.card,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTargetsTab() {
+    final appTargets = appState.wipeTargets.where((t) => t.kind == 'app').toList();
+    final fileTargets = appState.wipeTargets.where((t) => t.kind == 'file').toList();
+
+    return Column(
+      children: [
+        GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SectionHeader(
+                icon: Icons.layers_clear_rounded,
+                title: 'Цели очистки',
+                subtitle: 'Отметьте, что именно обработает Часовой при срабатывании',
+                color: SColor.crimson,
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: appState.silentWipeMode,
+                activeThumbColor: SColor.emerald,
+                title: const Text(
+                  'Тихий режим (перезапись)',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: SColor.ink),
+                ),
+                subtitle: const Text(
+                  'Файлы остаются на месте с тем же размером и датой, но внутри случайные данные (64 КБ блоки).',
+                  style: TextStyle(fontSize: 11.2, color: SColor.sub),
+                ),
+                onChanged: (v) => appState.setSilentWipeMode(v),
+              ),
+              if (appState.hasLargeSilentTarget)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: SColor.amber.withValues(alpha: 0.12),
+                    border: Border.all(color: SColor.amber.withValues(alpha: 0.55)),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(
+                    '⚠️ Среди целей есть файлы >500 МБ — тихая перезапись займёт несколько минут.',
+                    style: TextStyle(color: SColor.amber, fontSize: 11.5),
+                  ),
+                ),
+              const Divider(color: SColor.border),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: appState.wipeAppsEnabled,
+                activeColor: SColor.cyan,
+                title: Text(
+                  'Приложения (${appTargets.length})',
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+                onChanged: (v) => appState.setTargetCategoryFlags(appsFlag: v ?? false),
+              ),
+              if (appState.wipeAppsEnabled) ...[
+                for (final t in appTargets)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: AppIconBadge(packageName: t.target, appName: t.label, size: 32),
+                    title: Text(t.label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                    subtitle: Text(
+                      '${t.mode == 'freeze' ? 'Заморозка' : 'Удаление'} · ${t.target}',
+                      style: const TextStyle(color: SColor.dim, fontSize: 11),
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18, color: SColor.sub),
+                      onPressed: () => appState.removeWipeTarget(t.id),
+                    ),
+                  ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _showPickAllAppsSheet,
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 16, color: SColor.cyan),
+                    label: const Text('Добавить приложение'),
+                  ),
+                ),
+              ],
+              const Divider(color: SColor.border),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: appState.wipeFilesEnabled,
+                activeColor: SColor.cyan,
+                title: Text(
+                  'Файлы и папки (${fileTargets.length})',
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+                onChanged: (v) => appState.setTargetCategoryFlags(filesFlag: v ?? false),
+              ),
+              if (appState.wipeFilesEnabled) ...[
+                for (final t in fileTargets)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.folder_zip_rounded, color: SColor.cyan, size: 20),
+                    title: Text(t.label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                    subtitle: Text(
+                      '${t.sizeBytes > 0 ? '${formatDataSize(t.sizeBytes)} · ' : ''}${t.target}',
+                      style: const TextStyle(color: SColor.dim, fontSize: 11),
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18, color: SColor.sub),
+                      onPressed: () => appState.removeWipeTarget(t.id),
+                    ),
+                  ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _openFileExplorer,
+                    icon: const Icon(Icons.create_new_folder_outlined, size: 16, color: SColor.emerald),
+                    label: const Text('Добавить папку или файл'),
+                  ),
+                ),
+              ],
+              const Divider(color: SColor.border),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: appState.factoryResetEnabled,
+                activeColor: SColor.crimson,
+                title: const Text(
+                  'Полный сброс устройства (Factory Reset)',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: SColor.crimson),
+                ),
+                subtitle: const Text(
+                  'Опасно: сотрёт абсолютно все данные с телефона',
+                  style: TextStyle(fontSize: 11.2, color: SColor.amber),
+                ),
+                onChanged: (v) => _confirmFactoryResetToggle(v ?? false),
+              ),
+              const SizedBox(height: 12),
+              HoldToConfirmButton(
+                label: 'Запустить очистку целей сейчас (удерживайте)',
+                hint: 'Не отпускайте… идёт подтверждение',
+                icon: Icons.local_fire_department_rounded,
+                color: SColor.crimson,
+                onConfirmed: () async {
+                  if (!appState.hasAnySelectedTarget) {
+                    _snack('Нет выбранных целей');
+                    return;
+                  }
+                  final pin = await showPinNumpadModal(
+                    context,
+                    title: 'Подтверждение очистки',
+                    subtitle: 'Введите PIN владельца для запуска прямо сейчас',
+                    accent: SColor.crimson,
+                  );
+                  if (pin == null) return;
+                  final res = await appState.verifyPinCentralized(pin, triggerSideEffects: false);
+                  if (res == 'OWNER' || res == 'DURESS') {
+                    await appState.triggerWipeNow();
+                    _snack('Протокол очистки выполнен');
+                  } else {
+                    _snack('Неверный PIN — очистка отменена');
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildReportsTab() {
+    return Column(
+      children: [
+        GlassCard(
+          accentBorder: appState.telegramConfigured
+              ? SColor.emerald.withValues(alpha: 0.45)
+              : SColor.amber.withValues(alpha: 0.45),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SectionHeader(
+                icon: Icons.send_rounded,
+                title: 'Telegram-отчёты и PIN-коды',
+                subtitle: appState.telegramConfigured
+                    ? 'Канал настроен · Chat ID: ${appState.telegramChatId}'
+                    : 'Укажите свой Bot Token от @BotFather для отправки отчётов',
+                color: appState.telegramConfigured ? SColor.emerald : SColor.amber,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _showTelegramAndPinConfigModal,
+                      icon: const Icon(Icons.tune_rounded, size: 17, color: SColor.cyan),
+                      label: const Text('Настроить PIN и Bot', style: TextStyle(color: SColor.ink, fontSize: 12)),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: SColor.borderBright),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        final (ok, msg) = await NativeBridge.triggerTestTelegramAlert();
+                        _snack(ok ? 'Тестовый отчёт доставлен' : msg);
+                      },
+                      icon: const Icon(Icons.notifications_active_outlined, size: 17),
+                      label: const Text('Тест связи', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: SColor.emerald,
+                        foregroundColor: SColor.bg,
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SectionHeader(
+                icon: Icons.receipt_long_rounded,
+                title: 'Журнал операций (${appState.wipeLogs.length})',
+                subtitle: 'Новые записи отображаются сверху (максимум 100)',
+                color: SColor.cyan,
+                trailing: appState.wipeLogs.isNotEmpty
+                    ? IconButton(
+                        tooltip: 'Очистить журнал (PIN)',
+                        onPressed: _clearLogsFlow,
+                        icon: const Icon(Icons.delete_sweep_outlined, color: SColor.sub, size: 20),
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 10),
+              if (appState.wipeLogs.isEmpty)
+                const Text('Журнал пока пуст — очистка ещё не запускалась.', style: SText.body)
+              else
+                for (final log in appState.wipeLogs.take(40))
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: SColor.bg.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: log.ok
+                            ? SColor.emerald.withValues(alpha: 0.25)
+                            : SColor.crimson.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          log.ok ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+                          color: log.ok ? SColor.emerald : SColor.crimson,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                log.target,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: SColor.ink,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.2,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${formatTimeShort(log.ts)} · ${log.details}',
+                                style: const TextStyle(color: SColor.sub, fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
